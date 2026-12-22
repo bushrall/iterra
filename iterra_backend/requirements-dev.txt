@@ -1,0 +1,4 @@
+-r requirements.txt
+# Test runner and the HTTP client used by FastAPI's TestClient
+pytest==9.2.0
+httpx2==2.18.1

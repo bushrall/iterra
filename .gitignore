@@ -1,0 +1,14 @@
+# Iterra repository root (if this folder becomes a Git repository, e.g. for
+# the Render Blueprint in render.yaml). Each sub-project has its own
+# .gitignore too (iterra_backend/.gitignore ignores .env and the SQLite file).
+
+# Build outputs and packages: never commit them
+*.apk
+*.aab
+*.zip
+backups_*/
+
+# Secrets
+.env
+.env.*
+!.env.example

@@ -1,0 +1,45 @@
+# Render Blueprint for the Iterra backend (FastAPI). Free plan only.
+#
+# Nothing is deployed by this file on its own: Render reads it when you
+# create a Blueprint from the Git repository that contains it (it must sit at
+# the repository root, next to iterra_backend/). See DEPLOYMENT_GUIDE.md.
+#
+# Secrets (sync: false) are NOT stored here: Render asks for their values in
+# the dashboard when the Blueprint is created.
+services:
+  - type: web
+    name: iterra-api
+    runtime: python
+    plan: free                 # $0: spins down after 15 min without traffic
+    region: frankfurt          # closest Render region to Algeria
+    rootDir: iterra_backend
+    buildCommand: pip install -r requirements.txt
+    # Free web services have no pre-deploy step, so the migration runs here,
+    # just before the server starts. `alembic upgrade head` is idempotent:
+    # once the database is up to date it changes nothing. The proxy options
+    # let the login limit see each phone's address instead of Render's proxy.
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
+    healthCheckPath: /health
+    autoDeployTrigger: "off"   # deploy by hand from the dashboard (autoDeploy is deprecated)
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.14.6           # same version the tests ran on
+      # Supabase connection string (Session pooler, port 5432). Secret.
+      - key: DATABASE_URL
+        sync: false
+      # Refuse to start on SQLite if DATABASE_URL is missing (no disk on free).
+      - key: ITERRA_REQUIRE_EXTERNAL_DATABASE
+        value: "true"
+      # Cloudinary account (secret values entered in the dashboard).
+      - key: ITERRA_CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: ITERRA_CLOUDINARY_API_KEY
+        sync: false
+      - key: ITERRA_CLOUDINARY_API_SECRET
+        sync: false
+      - key: ITERRA_CLOUDINARY_FOLDER
+        value: iterra/listings
+      # Firebase service account (JSON) that sends push notifications. Secret.
+      # Left empty, notifications are only listed inside the app.
+      - key: ITERRA_FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false

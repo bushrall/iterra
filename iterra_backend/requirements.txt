@@ -1,0 +1,20 @@
+# Web framework and ASGI server
+fastapi==0.166.0
+uvicorn[standard]==0.56.0
+# Multipart form parsing for file uploads (POST /uploads/images)
+python-multipart==0.0.34
+# ORM and database access (the SQLite driver ships with Python)
+SQLAlchemy==2.1.10
+# Database migrations (schema of the deployed PostgreSQL database)
+alembic==1.20.0
+# PostgreSQL driver (psycopg 3, with its prebuilt binary part): used only
+# when DATABASE_URL points to PostgreSQL, e.g. Supabase
+psycopg[binary]==3.3.10
+# Settings read from environment variables or a .env file
+pydantic-settings==2.16.4
+# Official Cloudinary SDK: stores product photos (signed server-side uploads)
+cloudinary==1.48.0
+# Google's OAuth library: signs the server's access to Firebase Cloud
+# Messaging. (Its HTTP transport uses urllib3, which cloudinary installs too.)
+google-auth==2.63.7
+urllib3>=2.2,<3
