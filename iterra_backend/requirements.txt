@@ -16,5 +16,5 @@ pydantic-settings==2.16.4
 cloudinary==1.48.0
 # Google's OAuth library: signs the server's access to Firebase Cloud
 # Messaging. (Its HTTP transport uses urllib3, which cloudinary installs too.)
-google-auth==2.63.7
+google-auth[urllib3]==2.63.7
 urllib3>=2.2,<3
