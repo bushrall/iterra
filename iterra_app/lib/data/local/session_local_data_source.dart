@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// What is kept on the phone between launches for the demo sign-in:
@@ -74,34 +75,57 @@ class StoredAccount {
 }
 
 /// Keeps the account session of the live app across restarts.
-///
-/// The token sits in the app's private preferences, which Android backups
-/// leave out (see `android:allowBackup` in the manifest). The server keeps
-/// only a hash of it, ends it when the person signs out or changes the
-/// password, and lets it expire after a period without use.
 abstract interface class AccountStore {
   Future<StoredAccount?> read();
   Future<void> save(StoredAccount account);
   Future<void> clear();
 }
 
-class SharedPrefsAccountStore implements AccountStore {
-  const SharedPrefsAccountStore();
+/// The token is encrypted with a key that never leaves the phone (Android
+/// Keystore); the profile, which is no secret, stays in the preferences.
+/// Android backups leave both out (see `android:allowBackup` in the
+/// manifest). The server keeps only a hash of the token, ends it when the
+/// person signs out or changes the password, and lets it expire after a
+/// period without use.
+class SecureAccountStore implements AccountStore {
+  const SecureAccountStore([this._vault = const FlutterSecureStorage()]);
 
-  static const _key = 'account.v1';
+  final FlutterSecureStorage _vault;
+
+  static const _profileKey = 'account.v1';
+  static const _tokenKey = 'account.token';
 
   @override
   Future<StoredAccount?> read() async {
-    final raw = (await SharedPreferences.getInstance()).getString(_key);
+    final raw = (await SharedPreferences.getInstance()).getString(_profileKey);
     if (raw == null) return null;
     final json = jsonDecode(raw) as Map<String, dynamic>;
-    return StoredAccount(token: json['token'] as String, profile: json['profile'] as Map<String, dynamic>);
+    final profile = json['profile'] as Map<String, dynamic>;
+    // Versions before the encrypted storage kept the token with the profile:
+    // it is moved, so that nobody has to sign in again.
+    if (json['token'] case final String old) {
+      final account = StoredAccount(token: old, profile: profile);
+      try {
+        await save(account);
+      } catch (_) {
+        // Left where it is, and tried again at the next launch.
+      }
+      return account;
+    }
+    final token = await _vault.read(key: _tokenKey);
+    return token == null ? null : StoredAccount(token: token, profile: profile);
   }
 
   @override
-  Future<void> save(StoredAccount account) async =>
-      (await SharedPreferences.getInstance()).setString(_key, jsonEncode({'token': account.token, 'profile': account.profile}));
+  Future<void> save(StoredAccount account) async {
+    await _vault.write(key: _tokenKey, value: account.token);
+    await (await SharedPreferences.getInstance()).setString(_profileKey, jsonEncode({'profile': account.profile}));
+  }
 
   @override
-  Future<void> clear() async => (await SharedPreferences.getInstance()).remove(_key);
+  Future<void> clear() async {
+    // Without the profile the app starts signed out, whatever happens next.
+    await (await SharedPreferences.getInstance()).remove(_profileKey);
+    await _vault.delete(key: _tokenKey);
+  }
 }

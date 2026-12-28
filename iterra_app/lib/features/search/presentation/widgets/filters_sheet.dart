@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -6,9 +8,12 @@ import '../../../../app/theme/theme_context.dart';
 import '../../../../core/l10n/app_strings.dart';
 import '../../../../data/models/reference_data.dart';
 import '../../../../data/models/search_filters.dart';
+import '../../../../data/reference/category_catalog.dart';
 import '../../../../data/repositories/reference_repository.dart';
 import '../../../../shared/widgets/buttons/app_button.dart';
 import '../../../../shared/widgets/dialogs/app_bottom_sheet.dart';
+import '../../../../shared/widgets/cards/info_blocks.dart';
+import '../../../../shared/widgets/dialogs/options_sheet.dart';
 import '../../../../shared/widgets/dialogs/wilaya_sheet.dart';
 import '../../../../shared/widgets/indicators/price_text.dart';
 import '../../../../shared/widgets/inputs/app_chip.dart';
@@ -38,6 +43,7 @@ class _FiltersSheetState extends State<_FiltersSheet> {
     final t = context.text;
     final ref = context.read<ReferenceRepository>();
     final count = context.read<ListingSearchController>().countFor(_f);
+    final spec = _f.categoryId == null ? null : CategoryCatalog.of(_f.categoryId!);
     final shownWilayas = ref.wilayas.take(7).map((w) => w.id).toSet()..addAll(_f.wilayas);
     return AppSheetFrame(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
@@ -49,10 +55,22 @@ class _FiltersSheetState extends State<_FiltersSheet> {
         FieldLabel(s.category),
         const SizedBox(height: AppSpacing.sm),
         ChipWrap(children: [
-          AppChip(label: s.all, selected: _f.categoryId == null, onTap: () => _update(_f.copyWith(clearCategory: true))),
-          for (final c in ref.categories.take(8))
-            AppChip(label: context.loc(c.label), selected: _f.categoryId == c.id, onTap: () => _update(_f.copyWith(categoryId: c.id))),
+          AppChip(label: s.all, selected: _f.categoryId == null, onTap: () => _update(_f.withCategory(null))),
+          for (final c in ref.categories) AppChip(label: context.loc(c.label), selected: _f.categoryId == c.id, onTap: () => _update(_f.withCategory(c.id))),
         ]),
+        if (spec != null) ...[
+          const SizedBox(height: AppSpacing.xl),
+          FieldLabel(context.loc(spec.sectionLabel)),
+          const SizedBox(height: AppSpacing.sm),
+          ChipWrap(children: [
+            AppChip(label: s.all, selected: _f.subcategoryId == null, onTap: () => _update(_f.withSubcategory(null))),
+            for (final x in spec.subcategories)
+              AppChip(label: context.loc(x.label), selected: _f.subcategoryId == x.id, onTap: () => _update(_f.withSubcategory(x.id))),
+          ]),
+          const SizedBox(height: AppSpacing.sm),
+          for (final a in _f.availableAttributes)
+            if (a.input == AttributeInput.text || a.filterOptions(_f.attributes).isNotEmpty) _AttributeRow(attribute: a, filters: _f, onChanged: _update),
+        ],
         const SizedBox(height: AppSpacing.xxl),
         FieldLabel(
           s.price,
@@ -60,13 +78,14 @@ class _FiltersSheetState extends State<_FiltersSheet> {
             PriceText(_f.minPrice, showCurrency: false),
             Text(' – ', style: t.caption),
             PriceText(_f.maxPrice),
+            if (!_f.hasMaxPrice) Text('+', style: t.caption),
           ]),
         ),
         const SizedBox(height: AppSpacing.sm),
         PriceRangeSlider(
-          values: RangeValues(_f.minPrice.toDouble(), _f.maxPrice.toDouble()),
+          values: RangeValues(math.min(_f.minPrice, _f.maxPrice).toDouble(), _f.maxPrice.toDouble()),
           min: 0,
-          max: SearchFilters.maxPriceLimit.toDouble(),
+          max: _f.priceCeiling.toDouble(),
           divisions: SearchFilters.maxPriceLimit ~/ SearchFilters.priceStep,
           onChanged: (v) => _update(_f.copyWith(minPrice: v.start.round(), maxPrice: v.end.round())),
         ),
@@ -120,6 +139,53 @@ class _FiltersSheetState extends State<_FiltersSheet> {
           ),
         ),
       ]),
+    );
+  }
+}
+
+/// One attribute of the category: its name and what is picked, opening the
+/// list of values (or a text field, for an author or a model).
+class _AttributeRow extends StatelessWidget {
+  const _AttributeRow({required this.attribute, required this.filters, required this.onChanged});
+  final CategoryAttribute attribute;
+  final SearchFilters filters;
+  final ValueChanged<SearchFilters> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings;
+    final a = attribute;
+    final label = context.loc(a.label);
+    final picked = filters.attributes[a.key] ?? const <String>{};
+    final value = picked.isEmpty ? s.anyValue : picked.map((v) => context.loc(a.textOf(v))).join(', ');
+    return ListRow(
+      title: label,
+      semanticLabel: '$label: $value',
+      dense: true,
+      showChevron: true,
+      trailing: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .42),
+        child: Text(
+          value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: picked.isEmpty ? context.text.caption : context.text.caption.copyWith(color: context.colors.textPrimary, fontWeight: FontWeight.w600),
+        ),
+      ),
+      onTap: () async {
+        if (a.input == AttributeInput.text) {
+          final typed = await showTextFilterSheet(context, title: label, value: picked.firstOrNull ?? '', placeholder: a.placeholder);
+          if (typed != null) onChanged(filters.withAttribute(a.key, {if (typed.isNotEmpty) typed}));
+          return;
+        }
+        await showMultiOptionSheet(
+          context,
+          title: label,
+          options: a.filterOptions(filters.attributes),
+          selected: picked,
+          onChanged: (v) => onChanged(filters.withAttribute(a.key, v)),
+        );
+      },
     );
   }
 }

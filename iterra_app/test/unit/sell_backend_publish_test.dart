@@ -35,6 +35,7 @@ void main() {
     ..setDescription('Like new, with case')
     ..setPrice('42000')
     ..setField('model', 'Pixel 7')
+    ..setField('storage', '128 GB')
     ..setCondition(ItemCondition.likeNew)
     ..toggleOffers();
 

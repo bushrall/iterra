@@ -19,6 +19,18 @@ On Windows the path ends with `.venv\Scripts\python.exe`. Setting the environmen
 
 ## Results
 
+24 December 2026, master refinement version:
+
+| Check | Result |
+|---|---|
+| `flutter analyze` | No issues |
+| Flutter unit and widget tests | 190 and 122 passed |
+| Backend tests, PostgreSQL ones included | 533 passed, none skipped |
+| End to end (`test/live`): sizes, discovery, moderation, and every earlier journey | 44 of 44 passed |
+| Release APK on an Android 13 emulator, new backend | Installed over the earlier version. Signed in, home, a listing with sizes, the owner's desk and Picked for You opened. No crash |
+
+### Earlier versions
+
 21 and 22 December 2026, Flutter 3.50.2 and Python 3.13:
 
 | Check | Result |

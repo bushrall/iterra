@@ -7,6 +7,11 @@ abstract final class Routes {
   static const register = '/register';
   static const verify = '/verify';
   static const login = '/login';
+  static String forgotPassword([String email = '']) => Uri(path: '/forgot-password', queryParameters: email.isEmpty ? null : {'email': email}).toString();
+  static const linkGoogle = '/link-google';
+
+  /// The code screen as a step of the registration.
+  static const verifyNew = '/verify?new=1';
   static const preferences = '/onboarding/preferences';
   static const notificationPermission = '/onboarding/notifications';
 
@@ -27,6 +32,9 @@ abstract final class Routes {
   // Product
   static String product(String id) => '/product/$id';
   static String gallery(String id, [int index = 0]) => '/product/$id/gallery?photo=$index';
+  static String stock(String id) => '/product/$id/stock';
+  static String similar(String id) => '/product/$id/similar';
+  static const picked = '/picked';
   static String editListing(String id) => '/product/$id/edit';
   static String seller(String userId) => '/seller/$userId';
 
@@ -38,6 +46,7 @@ abstract final class Routes {
   // Messages & deals
   static String conversation(String id) => '/chat/$id';
   static String reservation(String listingId) => '/reservation/$listingId';
+  static const reservationRequests = '/reservation-requests';
 
   // Verified handover
   static const handover = '/handover';
@@ -62,6 +71,15 @@ abstract final class Routes {
   static const changePassword = '/settings/password';
   static const deleteAccount = '/settings/delete-account';
   static const reportSent = '/report-sent';
+
+  // Moderators only (the backend refuses everybody else)
+  static const moderation = '/moderation';
+  static String moderationReport(int id) => '/moderation/$id';
+  static String moderationReports([String? status]) => status == null ? '/moderation/reports' : '/moderation/reports?status=$status';
+  static const moderationAppeals = '/moderation/appeals';
+  static String moderationAppeal(int id) => '/moderation/appeals/$id';
+  static const moderationLog = '/moderation/log';
+  static const decisions = '/settings/decisions';
 
   /// Terms of Service and Privacy Policy pages.
   static const terms = '/legal/terms';

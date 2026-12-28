@@ -1,5 +1,6 @@
 import 'listing.dart';
 import 'reference_data.dart';
+import 'variant.dart';
 
 /// What the seller submits when publishing. The backend adds the id, the
 /// status and the publication date.
@@ -17,6 +18,8 @@ class NewListing {
     this.attributes = const [],
     this.imageRefs = const [],
     this.publishKey,
+    this.quantity = 1,
+    this.variants = const [],
   });
 
   final String title;
@@ -43,4 +46,10 @@ class NewListing {
   /// Sent as the `Idempotency-Key` header: the same key never creates a
   /// second listing.
   final String? publishKey;
+
+  /// Identical units for sale. Not used with [variants].
+  final int quantity;
+
+  /// Sizes and colors, each with its units.
+  final List<({VariantChoice choice, int quantity})> variants;
 }

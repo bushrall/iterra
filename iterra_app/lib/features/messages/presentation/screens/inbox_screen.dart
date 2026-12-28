@@ -135,6 +135,7 @@ class _ThreadRow extends StatelessWidget {
       DealState.active => StatusKind.active,
       DealState.offer => StatusKind.offer,
       DealState.countered => StatusKind.countered,
+      DealState.requested => StatusKind.requested,
       DealState.reserved => StatusKind.reserved,
       DealState.expired => StatusKind.expired,
       DealState.blocked => StatusKind.blocked,

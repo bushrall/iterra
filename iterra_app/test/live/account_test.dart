@@ -105,6 +105,8 @@ void main() {
     await desk.picture(phone, 'edit_profile');
     await desk.tap(phone, s.saveChanges);
     await desk.until(phone, () => phone.read<SessionController>().displayName == 'Nadia B.', 'the new name');
+    await desk.open(phone, '/me');
+    await desk.finds(phone, 'Books and lamps.');
 
     await desk.push(phone, '/settings/password');
     await desk.write(phone, phone.field(s.currentPassword), 'wrong-password');

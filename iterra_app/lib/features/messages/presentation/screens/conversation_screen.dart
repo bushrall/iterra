@@ -28,6 +28,7 @@ import '../../../../shared/widgets/navigation/app_top_bar.dart';
 import '../../../handover/presentation/controllers/handover_controller.dart';
 import '../../../product/presentation/widgets/offer_sheet.dart';
 import '../../../product/presentation/widgets/person_actions_sheet.dart';
+import '../../domain/chat_texts.dart';
 import '../controllers/conversations_controller.dart';
 import '../widgets/chat_documents.dart';
 import '../widgets/deal_sheets.dart';
@@ -173,6 +174,10 @@ class _ConversationScreenState extends State<ConversationScreen> {
                         ),
                       TextMessage() => ChatBubble(message: m),
                       PhotoMessage() => ChatPhoto(message: m),
+                      DeletedMessage() => Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Text(context.loc(ChatTexts.messageDeleted), style: t.caption.copyWith(color: ch.textMuted)),
+                        ),
                       OfferMessage() => OfferDocument(
                           offer: m,
                           listing: l,

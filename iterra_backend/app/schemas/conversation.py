@@ -26,6 +26,17 @@ class MessageCreate(RequestModel):
         return self
 
 
+class MessageEdit(RequestModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class InboxState(RequestModel):
+    """Only the fields that are sent change. Nobody else sees them."""
+
+    pinned: bool | None = None
+    flagged: bool | None = None
+
+
 class ReadUpTo(RequestModel):
     message_id: int = Field(ge=1)
 
@@ -44,6 +55,16 @@ class MessageRead(BaseModel):
     meeting_id: int | None
     client_id: str | None
     created_at: UtcDateTime
+    edited_at: UtcDateTime | None = None
+    deleted_at: UtcDateTime | None = Field(
+        default=None, description="Deleted for everyone: `body` then holds a notice in the reader's language."
+    )
+    editable_until: UtcDateTime | None = Field(
+        default=None, description="Only on the caller's own texts: until when they can be edited. Null: not editable."
+    )
+    deletable_until: UtcDateTime | None = Field(
+        default=None, description="Same, for deleting the message for everyone."
+    )
 
 
 class ConversationRead(BaseModel):
@@ -62,10 +83,13 @@ class ConversationRead(BaseModel):
     offers: list[OfferRead]
     reservations: list[ReservationSummary]
     meetings: list[MeetingRead]
-    agreed_price: int | None = Field(description="Amount of the last accepted offer.")
+    agreed_price: int | None = Field(description="Price of one unit agreed for the next reservation, or for the running one.")
     handover: HandoverState | None
-    completed_handover_id: int | None
+    completed_handover_id: int | None = Field(description="Of the latest reservation, once it is completed.")
     reviewed_by_me: bool
+    pinned: bool = False
+    flagged: bool = False
+    revision: int = Field(default=0, description="Grows with every edited or deleted message.")
 
 
 class ConversationSnapshot(BaseModel):
@@ -74,3 +98,6 @@ class ConversationSnapshot(BaseModel):
     conversation: ConversationRead
     messages: list[MessageRead]
     has_older: bool = False
+    changed: list[MessageRead] = Field(
+        default_factory=list, description="With `after_revision`: messages edited or deleted since then."
+    )

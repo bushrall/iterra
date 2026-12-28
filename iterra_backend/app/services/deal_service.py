@@ -16,27 +16,43 @@ from sqlalchemy.orm import Session
 
 from app.core.clock import as_utc, utcnow
 from app.core.errors import ApiError, conflict, forbidden, invalid, not_found
+from app.core.reference import MAX_TOTAL
 from app.core.security import hash_handover_code, new_handover_code, new_salt, same_digest
 from app.models.conversation import ConversationRecord
 from app.models.deal import HandoverRecord, MeetingRecord, OfferRecord, ReservationRecord, ReviewRecord
 from app.models.listing import ListingRecord
 from app.models.user import UserRecord
-from app.repositories.conversation_repository import ConversationRepository
+from app.repositories.conversation_repository import OPEN_STATUSES, ConversationRepository
 from app.repositories.listing_repository import ListingRepository
+from app.repositories.taste_repository import mark_outdated
 from app.schemas.conversation import ConversationSnapshot
-from app.schemas.deal import HandoverCode, HandoverRead, MeetingRead, ReservationRead, ReservationSummary, ReviewRead
+from app.schemas.deal import (
+    HandoverCode,
+    HandoverRead,
+    MeetingRead,
+    ReservationRead,
+    ReservationRequest,
+    ReservationSummary,
+    ReviewRead,
+    VariantChoice,
+)
 from app.services.conversation_service import ConversationService
 from app.services.expiry_service import ExpiryService, cancel_meetings
 from app.services.listing_service import ListingService
 from app.services.notification_service import NotificationService
+from app.services.stock_service import Stock, StockService
 from app.services.user_service import UserService
 
 OFFER_LIFETIME = timedelta(hours=48)
+# A request waits this long for the seller's answer.
+REQUEST_LIFETIME = timedelta(hours=48)
+# A confirmed reservation holds the item this long.
 RESERVATION_LIFETIME = timedelta(hours=24)
 # An agreed meeting keeps the item reserved until a little after it.
 MEETING_GRACE = timedelta(hours=3)
 MEETING_MAX_AHEAD = timedelta(days=7)
-MAX_ACTIVE_RESERVATIONS = 5
+# Requests and confirmed reservations together.
+MAX_OPEN_RESERVATIONS = 5
 CODE_LIFETIME = timedelta(minutes=10)
 CODE_ATTEMPTS = 3
 
@@ -50,6 +66,7 @@ class DealService:
         self._people = UserService(db)
         self._notifications = NotificationService(db)
         self._expiry = ExpiryService(db)
+        self._stock = StockService(db)
 
     # ---- Steps shared by every action ----
     def _begin(self, conversation_id: int, user_id: int) -> tuple[ConversationRecord, ListingRecord]:
@@ -58,14 +75,14 @@ class DealService:
         listing = self._repo.lock_listing(conversation.listing_id)
         return self._repo.lock_conversation(conversation_id), listing
 
-    def _finish(self, conversation: ConversationRecord, user_id: int, *, busy: ApiError | None = None) -> ConversationSnapshot:
+    def _finish(self, conversation: ConversationRecord, user_id: int) -> ConversationSnapshot:
         conversation_id = conversation.id
         try:
             self._db.commit()
         except IntegrityError:
             # A unique index refused what a parallel request had just done.
             self._db.rollback()
-            raise busy or conflict("changed_meanwhile", "The deal changed meanwhile. Refresh and try again.") from None
+            raise conflict("changed_meanwhile", "The deal changed meanwhile. Refresh and try again.") from None
         return self._chat.snapshot(conversation_id, user_id)
 
     def _require_open(self, listing: ListingRecord) -> None:
@@ -78,6 +95,22 @@ class DealService:
         self._require_open(listing)
         if listing.status == "reserved":
             raise conflict("listing_reserved", "This item is already reserved.")
+
+    def _require_units(self, listing: ListingRecord, quantity: int, variant_id: int | None) -> None:
+        self._require_available(listing)
+        left = self._stock.available(listing, variant_id)
+        if left == 0 and variant_id is not None:
+            raise conflict("variant_unavailable", "This size or color is not available.")
+        if quantity > left:
+            raise conflict("not_enough_stock", f"Only {left} left.", available=left)
+
+    def _require_choice(self, listing: ListingRecord, variant_id: int | None) -> None:
+        """The buyer chose one of the variants, if the listing has any."""
+        known = {v.id for v in self._stock.variants([listing]).get(listing.id, ())}
+        if known and variant_id is None:
+            raise invalid("variant_required", "Choose a size or a color.")
+        if variant_id is not None and variant_id not in known:
+            raise not_found("Variant")
 
     def _tell(self, conversation: ConversationRecord, listing: ListingRecord, actor: UserRecord, kind: str, **params) -> None:
         self._notifications.notify(
@@ -119,6 +152,10 @@ class DealService:
     ) -> None:
         self._chat.require_contact(conversation, user.id)
         self._require_available(listing)
+        if self._repo.pending_reservation(conversation.id) is not None:
+            raise conflict("reservation_pending", "A reservation request is waiting for an answer.")
+        if self._repo.active_reservation(conversation.id) is not None:
+            raise conflict("listing_reserved", "These two people already have a reservation.")
         if not listing.open_to_offers:
             raise conflict("offers_not_accepted", "The price of this item is fixed.")
         if amount > listing.price:
@@ -203,46 +240,123 @@ class DealService:
         offer.closed_at = utcnow()
 
     # ---- Reservations ----
-    def reserve(self, user: UserRecord, conversation_id: int) -> ConversationSnapshot:
+    def reserve(
+        self, user: UserRecord, conversation_id: int, quantity: int = 1, variant_id: int | None = None
+    ) -> ConversationSnapshot:
+        """The buyer asks for one or more units. Nothing is held until the
+        seller accepts: several buyers may ask, and the item stays for sale."""
         conversation, listing = self._begin(conversation_id, user.id)
         if user.id != conversation.buyer_id:
             raise forbidden("buyer_only", "Only the buyer can reserve the item.")
-        current = self._repo.active_reservation(listing.id)
-        if current is not None and current.conversation_id == conversation.id:
+        current = self._repo.active_reservation(conversation.id) or self._repo.pending_reservation(conversation.id)
+        if current is not None:
+            if (current.quantity, current.variant_id) != (quantity, variant_id):
+                raise conflict("reservation_pending", "Withdraw the current request first to ask for something else.")
             return self._finish(conversation, user.id)
         self._chat.require_contact(conversation, user.id)
-        self._require_available(listing)
+        self._require_choice(listing, variant_id)
+        self._require_units(listing, quantity, variant_id)
         # Locked so that two parallel requests cannot both pass the limit.
         self._db.scalar(select(UserRecord.id).where(UserRecord.id == user.id).with_for_update(key_share=True))
-        active = self._db.scalar(
+        open_count = self._db.scalar(
             select(func.count())
             .select_from(ReservationRecord)
-            .where(ReservationRecord.buyer_id == user.id, ReservationRecord.status == "active")
+            .where(ReservationRecord.buyer_id == user.id, ReservationRecord.status.in_(OPEN_STATUSES))
         )
-        if (active or 0) >= MAX_ACTIVE_RESERVATIONS:
-            raise conflict("too_many_reservations", f"At most {MAX_ACTIVE_RESERVATIONS} items can be reserved at once.")
+        if (open_count or 0) >= MAX_OPEN_RESERVATIONS:
+            raise conflict("too_many_reservations", f"At most {MAX_OPEN_RESERVATIONS} items can be reserved at once.")
         pending = self._repo.pending_offer(conversation.id)
-        if pending is not None:  # reserving settles the negotiation
+        if pending is not None:  # asking settles the negotiation
             self._close_offer(pending, "withdrawn" if pending.sender_id == user.id else "declined")
         accepted = self._repo.accepted_offer(conversation.id)
+        total = (accepted.amount if accepted else listing.price) * quantity
+        if total > MAX_TOTAL:
+            raise invalid("total_too_high", "This is too much for one reservation.")
         reservation = ReservationRecord(
             conversation_id=conversation.id,
             listing_id=listing.id,
             buyer_id=user.id,
-            price=accepted.amount if accepted else listing.price,
-            expires_at=utcnow() + RESERVATION_LIFETIME,
+            variant_id=variant_id,
+            quantity=quantity,
+            price=total,
+            expires_at=utcnow() + REQUEST_LIFETIME,
         )
         self._db.add(reservation)
-        listing.status = "reserved"
-        already = conflict("listing_reserved", "This item is already reserved.")
-        try:
-            self._db.flush()
-        except IntegrityError:
-            self._db.rollback()
-            raise already from None
+        self._db.flush()
+        mark_outdated(self._db, user.id)
         self._chat.add_message(conversation, sender_id=user.id, kind="reservation", reservation_id=reservation.id)
-        self._tell(conversation, listing, user, "reservation_created", amount=reservation.price)
-        return self._finish(conversation, user.id, busy=already)
+        self._tell(conversation, listing, user, "reservation_requested", amount=reservation.price, reservation=reservation)
+        return self._finish(conversation, user.id)
+
+    def accept_reservation(self, user: UserRecord, reservation_id: int) -> ConversationSnapshot:
+        """The seller confirms: the units are held for this buyer, and whoever
+        asked for more than what is left now is told. The listing is locked, so
+        two answers can never promise the same unit."""
+        reservation, conversation, listing = self._reservation(reservation_id, user.id)
+        self._require_seller(conversation, user)
+        if reservation.status == "active":
+            return self._finish(conversation, user.id)
+        _require_requested(reservation)
+        self._chat.require_contact(conversation, user.id)
+        self._require_units(listing, reservation.quantity, reservation.variant_id)
+        now = utcnow()
+        reservation.status = "active"
+        reservation.answered_at = now
+        reservation.expires_at = now + RESERVATION_LIFETIME
+        stock = self._stock.settle(listing, "reserved", reservation.quantity, reservation=reservation, actor_id=user.id)
+        self._chat.add_message(
+            conversation, sender_id=user.id, kind="event", event="reservation_confirmed", reservation_id=reservation.id
+        )
+        self._tell(conversation, listing, user, "reservation_confirmed", amount=reservation.price, reservation=reservation)
+        self._close_requests(listing, stock)
+        return self._finish(conversation, user.id)
+
+    def reject_reservation(self, user: UserRecord, reservation_id: int) -> ConversationSnapshot:
+        reservation, conversation, listing = self._reservation(reservation_id, user.id)
+        self._require_seller(conversation, user)
+        if reservation.status == "rejected":
+            return self._finish(conversation, user.id)
+        _require_requested(reservation)
+        self._close_request(reservation, "rejected")
+        reservation.answered_at = reservation.closed_at
+        self._chat.add_message(
+            conversation, sender_id=user.id, kind="event", event="reservation_rejected", reservation_id=reservation.id
+        )
+        self._tell(conversation, listing, user, "reservation_rejected", reservation=reservation)
+        return self._finish(conversation, user.id)
+
+    @staticmethod
+    def _require_seller(conversation: ConversationRecord, user: UserRecord) -> None:
+        if user.id != conversation.seller_id:
+            raise forbidden("seller_only", "Only the seller can answer a reservation request.")
+
+    @staticmethod
+    def _close_request(reservation: ReservationRecord, status: str) -> None:
+        reservation.status = status
+        reservation.closed_at = utcnow()
+
+    def stock_went_down(self, listing: ListingRecord, stock: Stock) -> None:
+        """The seller changed the stock, in the current transaction."""
+        if listing.status == "sold":
+            self.close_other_deals(listing, "listing_sold")
+        else:
+            self._close_requests(listing, stock)
+
+    def _close_requests(self, listing: ListingRecord, stock: Stock | None = None) -> None:
+        """Closes the waiting requests that the stock can no longer satisfy
+        (without a stock: all of them, the item is gone)."""
+        self._db.flush()
+        for request in self._repo.pending_reservations_of_listing(listing.id):
+            left = stock.left(request.variant_id) if stock is not None else 0
+            if request.quantity <= left:
+                continue
+            event = "reservation_not_enough" if left > 0 else "reservation_unavailable"
+            conversation = self._repo.lock_conversation(request.conversation_id)
+            self._close_request(request, "rejected")
+            self._chat.add_message(conversation, sender_id=None, kind="event", event=event, reservation_id=request.id)
+            self._notifications.notify(
+                request.buyer_id, event, listing=listing, conversation_id=conversation.id, variant=request.variant
+            )
 
     def _reservation(self, reservation_id: int, user_id: int) -> tuple[ReservationRecord, ConversationRecord, ListingRecord]:
         found = self._db.get(ReservationRecord, reservation_id)
@@ -259,6 +373,12 @@ class DealService:
         reservation, conversation, listing = self._reservation(reservation_id, user.id)
         if reservation.status == "cancelled":
             return self._finish(conversation, user.id)
+        if reservation.status == "pending":
+            _require_requested(reservation)
+            if user.id != conversation.buyer_id:
+                raise forbidden("buyer_only", "The seller accepts or rejects a request.")
+            self.withdraw_request(reservation, conversation, listing, user)
+            return self._finish(conversation, user.id)
         _require_active(reservation)
         self.release(reservation, conversation, listing, user)
         return self._finish(conversation, user.id)
@@ -266,17 +386,54 @@ class DealService:
     def release(
         self, reservation: ReservationRecord, conversation: ConversationRecord, listing: ListingRecord, user: UserRecord
     ) -> None:
-        """Cancels an active reservation in the current transaction."""
+        """Cancels an active reservation in the current transaction: its units
+        are for sale again."""
         reservation.status = "cancelled"
         reservation.closed_at = utcnow()
         reservation.cancelled_by_id = user.id
-        if listing.status == "reserved":
-            listing.status = "active"
+        self._stock.settle(listing, "released", reservation.quantity, reservation=reservation, actor_id=user.id)
         cancel_meetings(self._repo, reservation.id)
         self._chat.add_message(
             conversation, sender_id=user.id, kind="event", event="reservation_cancelled", reservation_id=reservation.id
         )
-        self._tell(conversation, listing, user, "reservation_cancelled")
+        self._tell(conversation, listing, user, "reservation_cancelled", reservation=reservation)
+
+    def withdraw_request(
+        self, reservation: ReservationRecord, conversation: ConversationRecord, listing: ListingRecord, user: UserRecord
+    ) -> None:
+        """Takes a waiting request back in the current transaction."""
+        self._close_request(reservation, "cancelled")
+        reservation.cancelled_by_id = user.id
+        self._chat.add_message(
+            conversation,
+            sender_id=user.id,
+            kind="event",
+            event="reservation_request_cancelled",
+            reservation_id=reservation.id,
+        )
+        self._tell(conversation, listing, user, "reservation_request_cancelled", reservation=reservation)
+
+    def end_all(self, user: UserRecord, *, with_id: int | None = None) -> None:
+        """Ends every running deal of a person (or only those with one other
+        person) in the current transaction. Items are locked in a fixed order,
+        like every other change of a deal."""
+        conversations = self._repo.with_open_deals(user.id, with_id)
+        for listing_id in sorted({c.listing_id for c in conversations}):
+            listing = self._repo.lock_listing(listing_id)
+            for conversation in (c for c in conversations if c.listing_id == listing_id):
+                self._repo.lock_conversation(conversation.id)
+                for reservation in self._repo.reservations([conversation.id]):
+                    if reservation.status == "active":
+                        self.release(reservation, conversation, listing, user)
+                    elif reservation.status == "pending" and user.id == conversation.buyer_id:
+                        self.withdraw_request(reservation, conversation, listing, user)
+                    elif reservation.status == "pending":
+                        self._close_request(reservation, "rejected")
+                        self._tell(conversation, listing, user, "reservation_rejected", reservation=reservation)
+                offer = self._repo.pending_offer(conversation.id)
+                if offer is not None:
+                    self._close_offer(offer, "withdrawn" if offer.sender_id == user.id else "declined")
+                self._db.flush()
 
     # ---- Meetings ----
     def suggest_meeting(self, user: UserRecord, reservation_id: int, place: str, starts_at: datetime) -> ConversationSnapshot:
@@ -359,7 +516,8 @@ class DealService:
         return HandoverCode(code=code, expires_at=expires_at, attempts=CODE_ATTEMPTS)
 
     def confirm_code(self, user: UserRecord, reservation_id: int, code: str) -> ConversationSnapshot:
-        """The other person types the code: the item is sold, for good."""
+        """The other person types the code: the units are sold, for good. The
+        listing is sold out only if nothing else is left or held."""
         reservation, conversation, listing = self._reservation(reservation_id, user.id)
         if reservation.status == "completed":
             raise conflict("handover_completed", "This handover is already confirmed.")
@@ -386,7 +544,7 @@ class DealService:
         handover.code_hash = handover.code_salt = handover.code_expires_at = None
         reservation.status = "completed"
         reservation.closed_at = now
-        listing.status = "sold"
+        self._stock.settle(listing, "sold", reservation.quantity, reservation=reservation, actor_id=user.id)
         self._chat.add_message(
             conversation, sender_id=user.id, kind="event", event="handover_completed", reservation_id=reservation.id
         )
@@ -398,12 +556,16 @@ class DealService:
                 conversation_id=conversation.id,
                 handover_id=handover.id,
                 amount=handover.price,
+                reservation=reservation,
             )
-        self.close_other_deals(listing, "listing_sold", except_id=conversation.id)
+        if listing.status == "sold":
+            self.close_other_deals(listing, "listing_sold", except_id=conversation.id)
         return self._finish(conversation, user.id)
 
     def close_other_deals(self, listing: ListingRecord, event: str, *, except_id: int | None = None) -> None:
-        """The item is gone: closes the pending offers of everybody else."""
+        """The item is gone: closes the requests and pending offers of
+        everybody else."""
+        self._close_requests(listing)
         for other in self._repo.of_listing(listing.id):
             if other.id == except_id:
                 continue
@@ -455,8 +617,9 @@ class DealService:
         )
 
     # ---- Lists ----
-    def reviews_about(self, user_id: int) -> list[ReviewRead]:
-        rows = self._repo.reviews_about(user_id)
+    def reviews_about(self, user_id: int, viewer_id: int | None = None) -> list[ReviewRead]:
+        hidden = self._people.hidden_from(viewer_id)
+        rows = [(r, title) for r, title in self._repo.reviews_about(user_id) if r.author_id not in hidden]
         people = self._people.public_users(r.author_id for r, _ in rows)
         return [self._review_view(r, title, people) for r, title in rows]
 
@@ -474,13 +637,32 @@ class DealService:
             for r in rows
         ]
 
+    def requests_to(self, seller_id: int) -> list[ReservationRequest]:
+        """Reservations of my items, those waiting for my answer first."""
+        self._expiry.run(user_id=seller_id)
+        rows = self._repo.reservations_of_seller(seller_id)
+        listings = self._listings.by_ids([r.listing_id for r in rows])
+        buyers = self._people.public_users(r.buyer_id for r in rows)
+        agreed = {m.reservation_id: m for m in self._repo.meetings([r.id for r in rows]) if m.status == "agreed"}
+        hidden = self._people.hidden_from(seller_id)
+        return [
+            ReservationRequest(
+                **ReservationSummary.model_validate(r).model_dump(),
+                listing=listings[r.listing_id],
+                buyer=buyers[r.buyer_id],
+                meeting=MeetingRead.model_validate(agreed[r.id]) if r.id in agreed else None,
+            )
+            for r in rows
+            if r.buyer_id not in hidden
+        ]
+
     def handovers_of(self, user_id: int) -> list[HandoverRead]:
         rows = self._repo.completed_handovers_of(user_id)
         listings = self._listings.by_ids([h.listing_id for h in rows])
         people = self._people.public_users(i for h in rows for i in (h.buyer_id, h.seller_id))
         reviewed = self._repo.reviewed_handovers([h.id for h in rows], user_id)
-        conversations = {
-            r.id: r.conversation_id
+        reservations = {
+            r.id: r
             for r in self._db.scalars(
                 select(ReservationRecord).where(ReservationRecord.id.in_([h.reservation_id for h in rows]))
             )
@@ -488,10 +670,16 @@ class DealService:
         return [
             HandoverRead(
                 id=h.id,
-                conversation_id=conversations[h.reservation_id],
+                conversation_id=reservations[h.reservation_id].conversation_id,
                 listing=listings[h.listing_id],
                 buyer=people[h.buyer_id],
                 seller=people[h.seller_id],
+                variant=(
+                    VariantChoice.model_validate(reservations[h.reservation_id].variant)
+                    if reservations[h.reservation_id].variant
+                    else None
+                ),
+                quantity=reservations[h.reservation_id].quantity,
                 price=h.price,
                 completed_at=h.completed_at,
                 reviewed_by_me=h.id in reviewed,
@@ -508,10 +696,21 @@ def _require_pending(offer: OfferRecord) -> None:
         raise conflict("offer_closed", "This offer was already answered.")
 
 
+def _require_requested(reservation: ReservationRecord) -> None:
+    if reservation.status == "expired" or (
+        reservation.status == "pending" and as_utc(reservation.expires_at) <= utcnow()
+    ):
+        raise conflict("reservation_expired", "This request has expired.")
+    if reservation.status != "pending":
+        raise conflict("reservation_closed", "This request was already answered.")
+
+
 def _require_active(reservation: ReservationRecord) -> None:
     if reservation.status == "expired" or (
         reservation.status == "active" and as_utc(reservation.expires_at) <= utcnow()
     ):
         raise conflict("reservation_expired", "This reservation has expired.")
+    if reservation.status == "pending":
+        raise conflict("reservation_pending", "The seller has not accepted this request yet.")
     if reservation.status != "active":
         raise conflict("reservation_closed", "This reservation is over.")

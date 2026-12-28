@@ -115,4 +115,10 @@ extension SellStrings on AppStrings {
   String get photoMissingBody => t('A photo of this listing is no longer on this phone. Open the draft, remove it, add it again, then publish again.',
       'Une photo de cette annonce n’est plus sur ce téléphone. Ouvre le brouillon, retire-la, ajoute-la à nouveau, puis publie.',
       'إحدى صور هذا الإعلان لم تعد على هذا الهاتف. افتح المسودة واحذفها ثم أضفها من جديد وانشر.');
+
+  // Category details.
+  String get optionalLabel => t('optional', 'facultatif', 'اختياري');
+  String get choose => t('Choose', 'Choisir', 'اختر');
+  String get typeIt => t('Type it here', 'Précise ici', 'اكتبه هنا');
+  String get pickSectionFirst => t('Pick one to see the details that matter for it.', 'Choisis-en un pour voir les détails utiles.', 'اختر واحدًا لتظهر التفاصيل المناسبة له.');
 }

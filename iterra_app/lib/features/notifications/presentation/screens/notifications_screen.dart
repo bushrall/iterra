@@ -7,6 +7,7 @@ import '../../../../app/theme/app_spacing.dart';
 import '../../../../app/theme/theme_context.dart';
 import '../../../../core/icons/app_icons.dart';
 import '../../../../core/l10n/app_strings.dart';
+import '../../../../editorial/screens/settings/ed_settings_screens.dart' show showEdReportsSheet;
 import '../../../../data/models/notification_item.dart';
 import '../../../../data/repositories/listing_repository.dart';
 import '../../../../shared/widgets/buttons/app_button.dart';
@@ -21,6 +22,7 @@ import '../../../../shared/widgets/layout/app_scaffold.dart';
 import '../../../../shared/widgets/layout/pressable.dart';
 import '../../../../shared/widgets/navigation/app_top_bar.dart';
 import '../../../handover/presentation/controllers/handover_controller.dart';
+import '../../../messages/presentation/controllers/conversations_controller.dart';
 import '../../../profile/presentation/controllers/transactions_controller.dart';
 import '../../../search/presentation/controllers/listing_search_controller.dart';
 import '../../../settings/presentation/controllers/app_settings_controller.dart';
@@ -112,6 +114,7 @@ class NotificationsScreen extends StatelessWidget {
         NotificationKind.drop => s.kindDrop,
         NotificationKind.reservation => s.kindReservation,
         NotificationKind.handover => s.kindHandover,
+        NotificationKind.account => s.chAccount,
       };
 }
 
@@ -202,12 +205,27 @@ void openNotification(BuildContext context, NotificationItem item) {
       context.push(Routes.product(item.listingId));
     case NotificationTarget.reservation:
       context.push(Routes.reservation(item.listingId));
+    case NotificationTarget.reports:
+      showEdReportsSheet(context);
+    case NotificationTarget.decisions:
+      context.push(Routes.decisions);
+    case NotificationTarget.appeals:
+      context.push(Routes.moderationAppeals);
+    case NotificationTarget.settings:
+      context.push(Routes.settings);
     case NotificationTarget.profile:
       context.push(Routes.seller(UserRepository.meId));
     case NotificationTarget.review:
-      final record = context.read<TransactionsController>().latestFor(item.listingId);
+      final record = context.read<TransactionsController>().latestFor(item.listingId, withPerson: _counterpart(context, item));
       final handover = context.read<HandoverController>();
       record == null ? handover.start(item.listingId) : handover.startReview(record);
       context.push(Routes.review);
   }
+}
+
+/// The other person of the conversation a notification is about, when known.
+String? _counterpart(BuildContext context, NotificationItem item) {
+  final id = item.conversationId;
+  final deals = context.read<ConversationsController>();
+  return id != null && deals.exists(id) ? deals.conversation(id).userId : null;
 }

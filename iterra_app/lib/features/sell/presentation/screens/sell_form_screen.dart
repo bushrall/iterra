@@ -22,7 +22,6 @@ import '../../../../shared/widgets/feedback/app_banner.dart';
 import '../../../../shared/widgets/feedback/app_toast.dart';
 import '../../../../shared/widgets/feedback/offline_strip.dart';
 import '../../../../shared/widgets/indicators/price_text.dart';
-import '../../../../shared/widgets/inputs/app_chip.dart';
 import '../../../../shared/widgets/inputs/app_text_field.dart';
 import '../../../../shared/widgets/inputs/field_label.dart';
 import '../../../../shared/widgets/inputs/selection_controls.dart';
@@ -33,6 +32,7 @@ import '../../../../shared/widgets/navigation/app_top_bar.dart';
 import '../../../settings/presentation/controllers/app_settings_controller.dart';
 import '../../domain/sell_form_config.dart';
 import '../controllers/sell_controller.dart';
+import '../widgets/category_fields.dart';
 import '../widgets/photo_strip.dart';
 
 /// Guided sell form: photos first, category fields, condition, price
@@ -50,7 +50,6 @@ class _SellFormScreenState extends State<SellFormScreen> {
   late final TextEditingController _title;
   late final TextEditingController _description;
   late final TextEditingController _price;
-  final Map<String, TextEditingController> _fields = {};
   bool _photoError = false;
 
   @override
@@ -62,9 +61,6 @@ class _SellFormScreenState extends State<SellFormScreen> {
     _title = TextEditingController(text: _draft.title);
     _description = TextEditingController(text: _draft.description);
     _price = TextEditingController(text: _draft.price);
-    for (final f in SellFormConfig.fieldsFor(_draft.categoryId).where((f) => f.type == SellFieldType.text)) {
-      _fields[f.key] = TextEditingController(text: _draft.fieldValues[f.key] ?? '');
-    }
   }
 
   @override
@@ -72,9 +68,6 @@ class _SellFormScreenState extends State<SellFormScreen> {
     _title.dispose();
     _description.dispose();
     _price.dispose();
-    for (final c in _fields.values) {
-      c.dispose();
-    }
     super.dispose();
   }
 
@@ -128,7 +121,6 @@ class _SellFormScreenState extends State<SellFormScreen> {
     final ref = context.read<ReferenceRepository>();
     final d = _draft;
     final cat = ref.category(d.categoryId);
-    final fields = SellFormConfig.fieldsFor(d.categoryId);
     final (low, high) = SellFormConfig.typicalRange(d.categoryId);
     final tooHigh = d.priceValue > 0 && SellFormConfig.isTooHigh(d.categoryId, d.priceValue);
     final v = Validators(s);
@@ -206,30 +198,8 @@ class _SellFormScreenState extends State<SellFormScreen> {
                   textInputAction: TextInputAction.next,
                   validator: (x) => v.required(x) ?? ((x ?? '').trim().length < 4 ? s.errTitleShort : null),
                 ),
-                for (final f in fields) ...[
-                  const SizedBox(height: AppSpacing.lg),
-                  if (f.type == SellFieldType.chips) ...[
-                    FieldLabel(context.loc(f.label)),
-                    const SizedBox(height: AppSpacing.sm),
-                    ChipWrap(children: [
-                      for (var i = 0; i < f.options.length; i++)
-                        AppChip(
-                          label: '${context.loc(f.options[i])}${f.optionSuffix ?? ''}',
-                          selected: (d.chipValues[f.key] ?? SellFormConfig.defaultChipIndex) == i,
-                          onTap: () => sell.setChip(f.key, i),
-                        ),
-                    ]),
-                  ] else
-                    AppTextField(
-                      label: context.loc(f.label),
-                      controller: _fields[f.key],
-                      placeholder: f.placeholder,
-                      suffixText: f.suffix,
-                      keyboardType: f.suffix == '%' ? TextInputType.number : null,
-                      onChanged: (x) => sell.setField(f.key, x),
-                      textInputAction: TextInputAction.next,
-                    ),
-                ],
+                const SizedBox(height: AppSpacing.lg),
+                CategoryFields(categoryId: d.categoryId, details: SellFormConfig.detailsOf(d), onChanged: sell.setDetails, isNew: true),
                 const SizedBox(height: AppSpacing.lg),
                 FieldLabel(s.condition),
                 for (final cond in ItemCondition.values)

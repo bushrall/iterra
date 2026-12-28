@@ -12,10 +12,13 @@ import '../data/repositories/activity_repository.dart';
 import '../data/repositories/listing_repository.dart';
 import '../data/repositories/user_repository.dart';
 import '../features/account/live_activity_controllers.dart';
+import '../features/discovery/picks_controller.dart';
+import '../features/discovery/taste_log.dart';
 import '../features/home/presentation/controllers/home_controller.dart';
 import '../features/messages/presentation/controllers/live_conversations_controller.dart';
 import '../features/onboarding/presentation/controllers/live_session_controller.dart';
 import '../features/search/presentation/controllers/listing_search_controller.dart';
+import '../features/sell/presentation/controllers/sell_controller.dart';
 import '../features/settings/presentation/controllers/app_settings_controller.dart';
 import 'live_backend.dart';
 import '../features/handover/presentation/controllers/live_handover_controller.dart';
@@ -40,6 +43,9 @@ class LiveSync with WidgetsBindingObserver {
     required this.search,
     required this.home,
     required this.handover,
+    required this.sell,
+    required this.picks,
+    required this.taste,
     this.store = const LocalPreferences(),
   });
 
@@ -57,6 +63,9 @@ class LiveSync with WidgetsBindingObserver {
   final ListingSearchController search;
   final HomeController home;
   final LiveHandoverController handover;
+  final SellController sell;
+  final PicksController picks;
+  final TasteLog taste;
   final LocalPreferences store;
 
   static const _recentKey = 'viewed';
@@ -86,6 +95,7 @@ class LiveSync with WidgetsBindingObserver {
       session.restorePreferences(await store.read(LocalPreferences.onboarding));
     }
     _ready = true;
+    unawaited(backend.phone.check());
     WidgetsBinding.instance.addObserver(this);
     backend.client.onReachability = settings.setOnline;
     backend.push
@@ -95,8 +105,11 @@ class LiveSync with WidgetsBindingObserver {
     settings.addListener(_onSettings);
     search.addListener(_saveSearches);
     home.addListener(_saveSearches);
+    search.onSearched = taste.searched;
     handover.addListener(_onHandover);
+    deals.onVisibilityChanged = _onVisibility;
     _onSession();
+    unawaited(session.loadOptions());
   }
 
   void _restoreSearches(Map<String, dynamic> json) {
@@ -149,11 +162,14 @@ class LiveSync with WidgetsBindingObserver {
     if (account == _account) return;
     final previous = _account;
     _account = account;
+    unawaited(sell.useAccount(account));
+    taste.active = account != null;
     listings.changeOwner(previous == null ? null : 'u$previous');
     if (previous != null) _forget();
     _timer?.cancel();
     if (account == null) return;
     if (me != null) people.put(me.profile);
+    session.restoreInterests();
     unawaited(_loadAccount());
     _registerDevice();
     _timer = Timer.periodic(backend.syncInterval, (_) => _news());
@@ -166,6 +182,7 @@ class LiveSync with WidgetsBindingObserver {
     activity.clearAccount();
     search.clearAll();
     home.clearRecent();
+    picks.clear();
     _registeredToken = null;
     _savedSearches = null;
     _applied = null;
@@ -179,11 +196,17 @@ class LiveSync with WidgetsBindingObserver {
         transactions.load(),
         notifications.refresh(),
         reports.load(),
+        sell.syncDrafts(),
+        picks.load(),
         listings.loadSeller(AccountIds.me).onError<ApiException>((e, _) => debugPrint('Iterra: my listings not loaded ($e)')),
       ]);
 
   /// Everything of mine again ("pull to refresh" on my pages).
-  Future<void> refresh() => session.signedIn ? _loadAccount() : Future.value();
+  Future<void> refresh() async {
+    // What was just looked at counts for the next selection.
+    await taste.flush();
+    if (session.signedIn) await _loadAccount();
+  }
 
   void _news() {
     if (!_visible || !session.signedIn) return;
@@ -218,9 +241,25 @@ class LiveSync with WidgetsBindingObserver {
     if (visible == _visible) return;
     _visible = visible;
     deals.active = visible;
-    if (!visible) return;
+    if (!visible) {
+      unawaited(taste.flush());
+      return sell.autosaveNow();
+    }
+    unawaited(sell.syncDrafts());
+    // It may have been changed in the phone's settings meanwhile.
+    unawaited(backend.phone.check());
+    unawaited(session.loadOptions());
     _news();
     if (listings.isOlderThan(const Duration(minutes: 10))) unawaited(_reloadFeed());
+  }
+
+  /// A block was made or lifted: the server knows what I may see now.
+  void _onVisibility() {
+    if (!session.signedIn) return;
+    unawaited(_reloadFeed());
+    unawaited(favorites.load());
+    unawaited(transactions.load());
+    unawaited(picks.load(fresh: true));
   }
 
   Future<void> _reloadFeed() async {
@@ -274,7 +313,7 @@ class LiveSync with WidgetsBindingObserver {
     if (me == null) return;
     final muted = {
       for (final c in AppSettingsController.accountChannels)
-        if (!settings.notificationsAllowed || !settings.channelOn(c)) c.name,
+        if (!settings.channelOn(c)) c.name,
     };
     final sameMuted = muted.length == me.mutedChannels.length && muted.containsAll(me.mutedChannels);
     final changes = <String, Object?>{
@@ -312,5 +351,7 @@ class LiveSync with WidgetsBindingObserver {
     search.removeListener(_saveSearches);
     home.removeListener(_saveSearches);
     handover.removeListener(_onHandover);
+    deals.onVisibilityChanged = null;
+    search.onSearched = null;
   }
 }

@@ -67,7 +67,7 @@ class FcmService {
   static Future<bool> _initLocalNotifications() async {
     try {
       await _local.initialize(
-        settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
+        settings: const InitializationSettings(android: AndroidInitializationSettings('ic_notification')),
         onDidReceiveNotificationResponse: (response) => _openPayload(response.payload),
       );
       await _local
@@ -103,9 +103,12 @@ class FcmService {
     final content = foregroundContent(message);
     if (content == null) return;
     if (!await (_localReady ?? Future.value(false))) return;
+    final tag = message.notification?.android?.tag;
     try {
       await _local.show(
-        id: (message.messageId ?? DateTime.now().toIso8601String()).hashCode & 0x7fffffff,
+        // Same tag as the one Android uses in the background, so that the
+        // next message of a conversation replaces the one before.
+        id: tag == null ? (message.messageId ?? DateTime.now().toIso8601String()).hashCode & 0x7fffffff : 0,
         title: content.title,
         body: content.body,
         notificationDetails: NotificationDetails(
@@ -115,6 +118,7 @@ class FcmService {
             channelDescription: _channel.description,
             importance: Importance.high,
             priority: Priority.high,
+            tag: tag,
           ),
         ),
         payload: jsonEncode(message.data),
@@ -132,8 +136,8 @@ class FcmService {
 
   /// Reads the token and listens for messages. Never throws: a missing token
   /// (e.g. no Google Play services / offline) is only logged. The permission
-  /// is asked later, through [PushInbox.askPermission], once somebody is
-  /// signed in and knows what the notifications are for.
+  /// to show anything is asked by `PhoneNotifications`, only when somebody
+  /// turns notifications on; the token does not need it.
   static Future<void> start() async {
     if (_started) return;
     _started = true;
@@ -160,16 +164,6 @@ class FcmService {
       debugPrint('[FCM] getInitialMessage failed: $e');
     }
 
-    PushInbox.instance.askPermission = () async {
-      try {
-        // Android 13+ shows the system dialog; older versions grant it at
-        // install. Asking again after an answer shows nothing.
-        final settings = await messaging.requestPermission();
-        debugPrint('[FCM] permission: ${settings.authorizationStatus.name}');
-      } catch (e) {
-        debugPrint('[FCM] permission request failed: $e');
-      }
-    };
     // Goes with getToken() below, see there.
     // ignore: deprecated_member_use
     messaging.onTokenRefresh.listen((token) => PushInbox.instance.token = token);

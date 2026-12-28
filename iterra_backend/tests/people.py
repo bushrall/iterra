@@ -20,6 +20,8 @@ class Person:
         assert answer.status_code == 201, answer.text
         self.token = answer.json()["token"]
         self.id = answer.json()["user"]["id"]
+        self.everyone = client.__dict__.setdefault("people", {})
+        self.everyone[self.id] = self
 
     def call(self, method: str, path: str, **kwargs):
         headers = {"Authorization": f"Bearer {self.token}", **kwargs.pop("headers", {})}
@@ -42,6 +44,17 @@ class Person:
 
     def open_chat(self, listing_id: int) -> int:
         return self.ok("POST", "/conversations", {"listing_id": listing_id})["conversation"]["id"]
+
+    def ask_for(self, chat: int) -> dict:
+        """Sends a reservation request and returns it."""
+        return self.ok("POST", f"/conversations/{chat}/reservation")["conversation"]["reservations"][-1]
+
+    def reserve(self, chat: int) -> dict:
+        """A request, accepted by the seller: the confirmed reservation."""
+        view = self.ok("POST", f"/conversations/{chat}/reservation")["conversation"]
+        request = view["reservations"][-1]
+        self.everyone[view["seller_id"]].ok("POST", f"/reservations/{request['id']}/accept")
+        return self.ok("GET", f"/conversations/{chat}")["conversation"]["reservations"][-1]
 
     def notifications(self) -> list[str]:
         return [n["kind"] for n in self.ok("GET", "/me/notifications")["items"]]

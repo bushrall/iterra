@@ -166,6 +166,12 @@ class SessionController extends ChangeNotifier {
         'budget': [_budget.start, _budget.end],
       };
 
+  /// False while the choices are only the ones the app starts with.
+  bool get interestsChosen => true;
+
+  /// The person confirmed them. The live session tells the account.
+  void confirmPreferences() {}
+
   void restorePreferences(Map<String, dynamic> json) {
     if (json case {'categories': final List<dynamic> categories, 'size': final String size, 'budget': [final num from, final num to]}) {
       _categories

@@ -4,6 +4,7 @@ import 'package:iterra/core/l10n/app_language.dart';
 import 'package:iterra/core/l10n/app_strings.dart';
 import 'package:iterra/data/models/new_listing.dart';
 import 'package:iterra/data/models/reference_data.dart';
+import 'package:iterra/data/reference/category_catalog.dart';
 import 'package:iterra/data/remote/api_exception.dart';
 import 'package:iterra/data/repositories/reference_repository.dart';
 import 'package:iterra/features/product/presentation/screens/product_screen.dart';
@@ -82,6 +83,7 @@ void main() {
     await pumpIterra(tester, location: Routes.sell, listingApi: api);
     await tapText(tester, const ReferenceRepository().categories.first.label.en);
 
+    await tapText(tester, CategoryCatalog.of('clothing').subcategories.first.label.en); // required for a new listing
     final fields = find.byType(EditableText);
     await tester.enterText(fields.first, 'Camel wool coat');
     await tester.enterText(fields.last, '4800');
@@ -104,6 +106,7 @@ void main() {
     final api = FakeListingApiService()..failWith = const ApiException(ApiErrorKind.server, 'HTTP 503');
     await pumpIterra(tester, location: Routes.sell, listingApi: api);
     await tapText(tester, const ReferenceRepository().categories.first.label.en);
+    await tapText(tester, CategoryCatalog.of('clothing').subcategories.first.label.en); // required for a new listing
     final fields = find.byType(EditableText);
     await tester.enterText(fields.first, 'Camel wool coat');
     await tester.enterText(fields.last, '4800');

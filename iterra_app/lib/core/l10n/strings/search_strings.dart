@@ -31,6 +31,9 @@ extension SearchStrings on AppStrings {
   String showResults(int n) => t(n == 1 ? 'Show 1 result' : 'Show $n results', n < 2 ? 'Voir $n résultat' : 'Voir $n résultats', 'عرض $n نتيجة');
   String get noResultsLoosen => t('No results · loosen filters', 'Aucun résultat · élargis les filtres', 'لا نتائج · خفف الفلاتر');
 
+  String get anyValue => t('Any', 'Tous', 'الكل');
+  String get noOptionMatch => t('Nothing matches', 'Aucune correspondance', 'لا يوجد تطابق');
+
   // Sort
   String get sortBy => t('Sort by', 'Trier par', 'ترتيب حسب');
   String get sortNearestFirst => t('Nearest first', 'Plus proches', 'الأقرب أولًا');

@@ -5,11 +5,11 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
-from app.core.deps import CallerDep, DbDep, SettingsDep
+from app.core.deps import CallerDep, DbDep, MemberDep, SettingsDep, ViewerDep
 from app.core.reference import ItemCondition
 from app.repositories.listing_repository import ListingFilter, ListingRepository
 from app.schemas.common import ErrorBody
-from app.schemas.listing import ListingCreate, ListingPage, ListingRead, ListingUpdate
+from app.schemas.listing import ListingCreate, ListingPage, ListingRead, ListingUpdate, StockChange, StockRead, VariantCreate
 from app.services.listing_service import ListingRejected, ListingService
 
 router = APIRouter(prefix="/listings", tags=["listings"])
@@ -27,6 +27,7 @@ ServiceDep = Annotated[ListingService, Depends(get_listing_service)]
 @router.get("", response_model=ListingPage, summary="Search the items for sale, newest first by default")
 def list_listings(
     service: ServiceDep,
+    viewer: ViewerDep,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
     q: Annotated[str, Query(max_length=100, description="Words of the title or description.")] = "",
@@ -35,6 +36,7 @@ def list_listings(
     condition: Annotated[list[ItemCondition] | None, Query(description="Repeat for several.")] = None,
     min_price: Annotated[int | None, Query(ge=0)] = None,
     max_price: Annotated[int | None, Query(ge=0)] = None,
+    section: Annotated[str | None, Query(max_length=120, description="English name of a section, e.g. Laptops.")] = None,
     sort: Literal["newest", "price_low", "price_high"] = "newest",
 ) -> ListingPage:
     return service.list_listings(
@@ -45,7 +47,9 @@ def list_listings(
             conditions=tuple(c.value for c in condition or ()),
             min_price=min_price,
             max_price=max_price,
+            section=section,
             sort=sort,
+            viewer_id=viewer,
         ),
         limit=limit,
         offset=offset,
@@ -53,8 +57,8 @@ def list_listings(
 
 
 @router.get("/{listing_id}", response_model=ListingRead, summary="One listing", responses={404: {"model": ErrorBody}})
-def read_listing(listing_id: int, service: ServiceDep) -> ListingRead:
-    return service.read(listing_id)
+def read_listing(listing_id: int, service: ServiceDep, viewer: ViewerDep) -> ListingRead:
+    return service.read(listing_id, viewer)
 
 
 @router.patch(
@@ -63,8 +67,43 @@ def read_listing(listing_id: int, service: ServiceDep) -> ListingRead:
     summary="Change my listing",
     responses={404: {"model": ErrorBody}, 409: {"model": ErrorBody, "description": "Reserved or sold"}},
 )
-def update_listing(listing_id: int, data: ListingUpdate, caller: CallerDep, service: ServiceDep) -> ListingRead:
+def update_listing(listing_id: int, data: ListingUpdate, caller: MemberDep, service: ServiceDep) -> ListingRead:
     return service.update(listing_id, caller.id, data)
+
+
+@router.get(
+    "/{listing_id}/stock",
+    response_model=StockRead,
+    summary="The stock of my listing and its history",
+    responses={404: {"model": ErrorBody}},
+)
+def read_stock(listing_id: int, caller: CallerDep, service: ServiceDep) -> StockRead:
+    return service.stock(listing_id, caller.id)
+
+
+@router.put(
+    "/{listing_id}/stock",
+    response_model=StockRead,
+    summary="Say how many units of my listing are left",
+    description="Works on a sold-out listing too: with new units it is for sale again. Zero makes it sold out.",
+    responses={
+        404: {"model": ErrorBody},
+        409: {"model": ErrorBody, "description": "stock_changed, with `available`: somebody was faster"},
+    },
+)
+def change_stock(listing_id: int, data: StockChange, caller: MemberDep, service: ServiceDep) -> StockRead:
+    return service.change_stock(listing_id, caller.id, data)
+
+
+@router.post(
+    "/{listing_id}/variants",
+    response_model=StockRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a size or a color to my listing",
+    responses={404: {"model": ErrorBody}, 409: {"model": ErrorBody, "description": "variant_exists or no_variants"}},
+)
+def add_variant(listing_id: int, data: VariantCreate, caller: MemberDep, service: ServiceDep) -> StockRead:
+    return service.add_variant(listing_id, caller.id, data)
 
 
 @router.delete(
@@ -89,13 +128,14 @@ def remove_listing(listing_id: int, caller: CallerDep, service: ServiceDep) -> N
     ),
     responses={
         401: {"model": ErrorBody, "description": "Not signed in"},
+        403: {"model": ErrorBody, "description": "email_not_verified or account_restricted"},
         422: {"description": "Invalid listing data"},
         503: {"description": "Database unavailable"},
     },
 )
 def publish_listing(
     data: ListingCreate,
-    caller: CallerDep,
+    caller: MemberDep,
     service: ServiceDep,
     response: Response,
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,

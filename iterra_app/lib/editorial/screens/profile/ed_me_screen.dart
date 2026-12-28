@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -5,6 +7,8 @@ import 'package:provider/provider.dart';
 import '../../../app/routes/route_names.dart';
 import '../../../core/utils/bidi_text.dart';
 import '../../../core/icons/app_icons.dart';
+import '../../../core/utils/formatters.dart';
+import '../../../shared/widgets/dialogs/app_bottom_sheet.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/utils/app_clock.dart';
 import '../../../data/models/listing.dart';
@@ -23,11 +27,14 @@ import '../../../shared/widgets/indicators/avatar.dart';
 import '../../../shared/widgets/indicators/status_label.dart';
 import '../../../shared/widgets/layout/pressable.dart';
 import '../../design/ed_palette.dart';
+import '../onboarding/ed_identity_screens.dart';
 import '../../design/ed_theme.dart';
 import '../../design/ed_tokens.dart';
 import '../../widgets/ed_buttons.dart';
 import '../../widgets/ed_layout.dart';
+import '../../widgets/ed_page.dart';
 import '../../widgets/ed_products.dart';
+import '../../widgets/ed_zoom.dart';
 import '../../widgets/ed_text.dart';
 import '../../../app/live_sync.dart';
 import '../../../app/app_mode.dart';
@@ -97,10 +104,15 @@ class _EdMeScreenState extends State<EdMeScreen> {
               Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
                 Expanded(child: EdMegaLines(BidiText.nameLinesIn(context, me.name), style: ed.t.mega.copyWith(fontSize: 64), semanticsLabel: me.name)),
                 const SizedBox(width: 10),
-                Padding(padding: const EdgeInsets.only(bottom: 8), child: Avatar(asset: me.avatar, name: me.name, size: 72)),
+                Padding(padding: const EdgeInsets.only(bottom: 8), child: EdAvatarButton(asset: me.avatar, name: me.name, child: Avatar(asset: me.avatar, name: me.name, size: 72))),
               ]),
+              const EdAccountNotice(),
               const SizedBox(height: EdSpace.md),
               Text(s.sinceYear(live ? context.loc(wilaya.name) : '${s.myDistrict}, ${context.loc(wilaya.name)}', me.memberSince), style: ed.t.small.copyWith(color: ed.c.ink3)),
+              if (me.bio.isNotEmpty) ...[
+                const SizedBox(height: EdSpace.md),
+                ContentText(me.bio, style: ed.t.lead),
+              ],
               if (live)
                 Align(
                   alignment: AlignmentDirectional.centerStart,
@@ -132,7 +144,7 @@ class _EdMeScreenState extends State<EdMeScreen> {
               _Stat(value: '${me.handovers}', label: s.verifiedHandovers),
               _Stat(value: me.ratingText, label: '${me.reviewCount} ${s.reviews}'),
               if (live)
-                _Stat(value: '${sold.length}', label: s.tabSold)
+                _Stat(value: '${unitsSold(repo.bySeller(me.id))}', label: s.tabSold)
               else
                 _Stat(value: me.replyRate == null ? '—' : '${me.replyRate}%', label: s.replyRate),
             ]),
@@ -166,6 +178,19 @@ class _EdMeScreenState extends State<EdMeScreen> {
             ),
           ),
         ),
+        if (live)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(EdSpace.gutter, EdSpace.sm, EdSpace.gutter, 0),
+              child: EdRow(
+                leading: AppIcon(AppIcons.clock, size: 20, color: ed.c.ink),
+                title: s.requestsRow,
+                subtitle: s.requestsToAnswerCount(deals.requestsToAnswer),
+                chevron: true,
+                onTap: () => context.push(Routes.reservationRequests),
+              ),
+            ),
+          ),
         const SliverToBoxAdapter(child: SizedBox(height: EdSpace.xl)),
         SliverToBoxAdapter(
           child: EdChipRow(children: [
@@ -181,7 +206,15 @@ class _EdMeScreenState extends State<EdMeScreen> {
               ? const SliverToBoxAdapter(child: _Empty())
               : SliverPadding(
                   padding: const EdgeInsets.symmetric(horizontal: EdSpace.gutter),
-                  sliver: SliverList.builder(itemCount: drafts.length, itemBuilder: (_, i) => _DraftRow(draft: drafts[i])),
+                  sliver: SliverList.builder(
+                    itemCount: drafts.length + 1,
+                    itemBuilder: (_, i) => i == 0
+                        ? Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Text(s.draftsHint, style: ed.t.small.copyWith(color: ed.c.ink3)),
+                          )
+                        : _DraftRow(draft: drafts[i - 1]),
+                  ),
                 )
         else if (shown.isEmpty)
           const SliverToBoxAdapter(child: _Empty())
@@ -198,6 +231,9 @@ class _EdMeScreenState extends State<EdMeScreen> {
   }
 }
 
+/// Units handed over: one listing can stand for several sales.
+int unitsSold(Iterable<Listing> mine) => mine.fold(0, (n, l) => n + (l.stock?.sold ?? (l.isSold ? 1 : 0)));
+
 class _MyLine extends StatelessWidget {
   const _MyLine({required this.listing, required this.tab});
   final Listing listing;
@@ -208,7 +244,13 @@ class _MyLine extends StatelessWidget {
     final s = context.strings;
     final l = listing;
     final detail = switch (tab) {
+      MeTab.active when context.isLive && l.isMultiple => [
+          s.unitsAvailable(l.available),
+          if (l.stock!.reserved > 0) s.unitsReserved(l.stock!.reserved),
+          if (l.stock!.sold > 0) s.unitsSold(l.stock!.sold),
+        ].join(' · '),
       MeTab.active when context.isLive => l.savedCount == 0 ? null : s.savedBy(l.savedCount),
+      MeTab.sold when context.isLive && l.isMultiple => '${s.soldOut} · ${s.unitsSold(l.stock!.sold)}',
       MeTab.sold when context.isLive => switch (context.watch<TransactionsController>().latestFor(l.id)) {
           final t? => s.recordNo(t.recordNo),
           null => null,
@@ -297,12 +339,27 @@ class _DraftRow extends StatelessWidget {
   const _DraftRow({required this.draft});
   final SavedDraft draft;
 
+  Future<bool> _confirm(BuildContext context) {
+    final s = context.stringsNow;
+    return showConfirmSheet(context, title: s.deleteDraftTitle, message: s.deleteDraftBody, confirmLabel: s.deleteDraft, cancelLabel: s.cancel);
+  }
+
+  Future<void> _delete(BuildContext context) async {
+    final (sell, s) = (context.read<SellController>(), context.stringsNow);
+    if (!await _confirm(context)) return;
+    sell.deleteDraft(draft.id);
+    if (context.mounted) AppToast.show(context, s.draftDeleted, icon: AppIcons.trash);
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = context.strings;
     final ed = context.ed;
     final d = draft;
     final cat = context.read<ReferenceRepository>().category(d.categoryId);
+    final icon = AppIcon(cat.icon, size: 24, color: ed.c.isDark ? ed.c.ink : EdPalette.ink);
+    final muted = ed.t.small.copyWith(color: ed.c.ink3);
+    final title = d.title.en == '—' ? s.untitledDraft : context.loc(d.title);
     return Dismissible(
       key: ValueKey('draft-${d.id}'),
       direction: DismissDirection.endToStart,
@@ -312,12 +369,13 @@ class _DraftRow extends StatelessWidget {
         decoration: BoxDecoration(color: EdPalette.blush, borderRadius: BorderRadius.circular(EdRadius.small)),
         child: const AppIcon(AppIcons.trash, color: EdPalette.ink),
       ),
+      confirmDismiss: (_) => _confirm(context),
       onDismissed: (_) {
         context.read<SellController>().deleteDraft(d.id);
         AppToast.show(context, s.draftDeleted, icon: AppIcons.trash);
       },
       child: Pressable(
-        semanticLabel: context.loc(d.title),
+        semanticLabel: '${s.tabDrafts}, $title',
         scale: .98,
         onTap: () {
           final sell = context.read<SellController>();
@@ -336,21 +394,29 @@ class _DraftRow extends StatelessWidget {
             Container(
               width: 64,
               height: 72,
+              clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(color: EdPalette.forCategory(d.categoryId).withValues(alpha: ed.c.isDark ? .3 : 1), borderRadius: BorderRadius.circular(16)),
               alignment: Alignment.center,
-              child: AppIcon(cat.icon, size: 24, color: ed.c.isDark ? ed.c.ink : EdPalette.ink),
+              child: switch (d.photos.firstOrNull) {
+                final photo? => Image.file(File(photo.localPath), width: 64, height: 72, fit: BoxFit.cover, cacheWidth: 200, excludeFromSemantics: true, errorBuilder: (_, _, _) => icon),
+                null => icon,
+              },
             ),
             const SizedBox(width: 14),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(ed.upper(context.loc(cat.label)), style: ed.t.index),
                 const SizedBox(height: 3),
-                ContentText(context.loc(d.title), style: ed.t.lead.copyWith(fontSize: 16, fontWeight: FontWeight.w500)),
+                ContentText(title, style: ed.t.lead.copyWith(fontSize: 16, fontWeight: FontWeight.w500)),
                 const SizedBox(height: 2),
-                Text(d.uploadFailed ? (context.isLive ? s.uploadFailedRetry : s.uploadFailedRetrying) : s.photosSaved(d.photoCount), style: ed.t.small.copyWith(color: ed.c.ink3)),
+                Text(d.uploadFailed ? (context.isLive ? s.uploadFailedRetry : s.uploadFailedRetrying) : [s.photosSaved(d.photoCount), if (d.units > 1) s.units(d.units)].join(' · '), style: muted),
+                if (d.editedAt case final at?) Text(s.editedOn('${Formatters.dayMonth(at.toLocal())} · ${Formatters.clock(at.toLocal())}'), style: muted),
               ]),
             ),
-            StatusLabel(d.uploadFailed ? StatusKind.retry : StatusKind.draft),
+            Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              StatusLabel(d.uploadFailed ? StatusKind.retry : StatusKind.draft),
+              EdCircleButton(icon: AppIcons.trash, style: EdCircleStyle.plain, semanticLabel: '${s.deleteDraft}, $title', onPressed: () => _delete(context)),
+            ]),
           ]),
         ),
       ),

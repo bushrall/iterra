@@ -23,7 +23,7 @@ Future<void> main() async {
   }
   // Starts in the editorial redesign; the original MVP stays one switch away
   // (Settings → Design) or with --dart-define=ITERRA_DESIGN=legacy.
-  runApp(IterraApp(design: AppDesign.launchDefault, live: LiveBackend()));
+  runApp(IterraApp(design: AppDesign.launchDefault, live: LiveBackend(), launchAnimation: true));
   // After the first frame request, so startup is not delayed by the
   // token request.
   if (firebaseReady) unawaited(FcmService.start());

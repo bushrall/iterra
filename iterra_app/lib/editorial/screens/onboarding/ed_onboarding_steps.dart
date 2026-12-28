@@ -25,7 +25,7 @@ import '../../widgets/ed_buttons.dart';
 import '../../widgets/ed_layout.dart';
 import '../../widgets/ed_page.dart';
 import '../../widgets/ed_text.dart';
-import '../../../app/live_backend.dart';
+import '../../../core/notifications/phone_notifications.dart';
 import '../../../app/app_mode.dart';
 
 /// "01 / 03" step counter with three hairline segments.
@@ -129,6 +129,9 @@ class _EdPreferencesScreenState extends State<EdPreferencesScreen> {
       setState(() => _showCategoryError = true);
       return;
     }
+    context.read<SessionController>().confirmPreferences();
+    // A page about the permission is for those who can still answer it.
+    if (context.isLive && context.read<PhoneNotifications>().permission != PhonePermission.notAsked) return context.go(Routes.home);
     context.push(Routes.notificationPermission);
   }
 
@@ -224,10 +227,12 @@ class EdNotificationPermissionScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.strings;
     final ed = context.ed;
-    void answer(bool allowed) {
-      context.read<AppSettingsController>().setNotificationsAllowed(allowed);
-      if (allowed) unawaited(context.read<LiveBackend?>()?.push.askPermission?.call());
-      context.go(Routes.home);
+    // "Allow" shows the phone's own dialog; whatever the answer, the app
+    // goes on, and Settings can change it later.
+    Future<void> answer(bool allowed) async {
+      if (!context.isLive) context.read<AppSettingsController>().setNotificationsAllowed(allowed);
+      if (context.isLive && allowed) await context.read<PhoneNotifications>().request();
+      if (context.mounted) context.go(Routes.home);
     }
 
     final previews = context.isLive ? [

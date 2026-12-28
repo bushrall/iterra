@@ -18,6 +18,7 @@ import '../data/remote/api_exception.dart';
 import '../features/onboarding/presentation/controllers/live_session_controller.dart';
 import '../shared/widgets/feedback/app_toast.dart';
 import 'app_dependencies.dart';
+import 'launch_animation.dart';
 import 'live_backend.dart';
 import 'live_sync.dart';
 import 'routes/app_router.dart';
@@ -28,7 +29,7 @@ import 'theme/light_theme.dart';
 
 /// Root widget: dependencies, theme (light/dark), language + text direction, router.
 class IterraApp extends StatelessWidget {
-  const IterraApp({super.key, this.live, this.initialLocation, this.settings, this.session, this.listingApi, this.database, this.photos, this.simulatePhotos = false, this.design = AppDesign.legacy});
+  const IterraApp({super.key, this.live, this.initialLocation, this.settings, this.session, this.listingApi, this.database, this.photos, this.simulatePhotos = false, this.design = AppDesign.legacy, this.launchAnimation = false});
 
   /// The Iterra backend, given by `main.dart`. Null (older tests and
   /// screenshots): the built-in demo data.
@@ -60,6 +61,9 @@ class IterraApp extends StatelessWidget {
   /// in Settings → Design.
   final AppDesign design;
 
+  /// Opens with the logo animation (`main.dart`).
+  final bool launchAnimation;
+
   @override
   Widget build(BuildContext context) {
     return AppDependencies(
@@ -71,14 +75,15 @@ class IterraApp extends StatelessWidget {
       photos: photos,
       simulatePhotos: simulatePhotos,
       design: design,
-      child: _RouterApp(initialLocation: initialLocation),
+      child: _RouterApp(initialLocation: initialLocation, launchAnimation: launchAnimation),
     );
   }
 }
 
 class _RouterApp extends StatefulWidget {
-  const _RouterApp({required this.initialLocation});
+  const _RouterApp({required this.initialLocation, required this.launchAnimation});
   final String? initialLocation;
+  final bool launchAnimation;
 
   @override
   State<_RouterApp> createState() => _RouterAppState();
@@ -89,6 +94,9 @@ class _RouterAppState extends State<_RouterApp> {
   GoRouter? _router;
   StreamSubscription<ApiException>? _failures;
   PushInbox? _push;
+
+  /// The first screen is chosen: the launch animation may leave.
+  final _opened = ValueNotifier(false);
 
   @override
   void initState() {
@@ -116,10 +124,12 @@ class _RouterAppState extends State<_RouterApp> {
     final session = context.read<SessionController>() as LiveSessionController;
     _failures = live.failures.stream.listen((e) => _tell((s) => s.apiError(e)));
     session.addListener(_onSession);
+    live.client.onVerificationNeeded = _askVerification;
     context.read<LiveSync?>()!.start().then((_) {
       if (!mounted) return;
       final start = widget.initialLocation ?? Routes.home;
       setState(() => _router = AppRouter.create(initialLocation: start, session: session));
+      _opened.value = true;
       _push = live.push..addListener(_openPush);
       _openPush();
     });
@@ -136,6 +146,14 @@ class _RouterAppState extends State<_RouterApp> {
     if (session.takeSessionExpired()) _tell((s) => s.sessionExpired);
   }
 
+  /// The server refused an action until the address is confirmed: the page
+  /// to do it opens by itself, over what was being done.
+  void _askVerification() {
+    final router = _router;
+    if (router == null || router.state.uri.path == Routes.verify) return;
+    unawaited(router.push(Routes.verify));
+  }
+
   /// Opens the page of a tapped notification, once somebody is signed in.
   void _openPush() {
     final router = _router;
@@ -150,11 +168,14 @@ class _RouterAppState extends State<_RouterApp> {
     _failures?.cancel();
     _push?.removeListener(_openPush);
     _router?.dispose();
+    _opened.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => widget.launchAnimation ? LaunchAnimation(ready: _opened, child: _app(context)) : _app(context);
+
+  Widget _app(BuildContext context) {
     final settings = context.watch<AppSettingsController>();
     final arabic = settings.language == AppLanguage.ar;
     final editorial = settings.design.isEditorial;

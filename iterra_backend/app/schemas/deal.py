@@ -5,8 +5,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.reference import MAX_UNITS
 from app.schemas.common import RequestModel, UtcDateTime
-from app.schemas.listing import ListingRead
+from app.schemas.listing import ListingRead, LocalizedText
 from app.schemas.user import PublicUser
 
 ClientId = Field(
@@ -17,8 +18,17 @@ ClientId = Field(
 
 
 class OfferCreate(RequestModel):
-    amount: int = Field(gt=0, le=100_000_000, description="Whole Algerian dinars (DZD).")
+    amount: int = Field(gt=0, le=100_000_000, description="For one unit, whole Algerian dinars (DZD).")
     client_id: str | None = ClientId
+
+
+class ReservationCreate(RequestModel):
+    """Optional body: without one, a single unit."""
+
+    quantity: int = Field(default=1, ge=1, le=MAX_UNITS, strict=True)
+    variant_id: int | None = Field(
+        default=None, description="The size and color. Needed when the listing has variants: 422 variant_required."
+    )
 
 
 class MeetingCreate(RequestModel):
@@ -69,21 +79,42 @@ class MeetingRead(_Record):
     status: Literal["pending", "agreed", "declined", "replaced", "cancelled"]
 
 
+class VariantChoice(_Record):
+    """What the buyer chose."""
+
+    id: int
+    size: LocalizedText | None
+    color: LocalizedText | None
+
+
 class ReservationSummary(_Record):
     id: int
     conversation_id: int
     listing_id: int
     buyer_id: int
-    price: int
-    status: Literal["active", "completed", "cancelled", "expired"]
+    variant_id: int | None = None
+    variant: VariantChoice | None = None
+    quantity: int
+    price: int = Field(description="For all the units.")
+    status: Literal["pending", "active", "rejected", "completed", "cancelled", "expired"] = Field(
+        description="pending: waiting for the seller. active: confirmed by the seller, the units are held."
+    )
     created_at: UtcDateTime
-    expires_at: UtcDateTime
+    expires_at: UtcDateTime = Field(description="Pending: when the request lapses. Active: when the hold ends.")
+    answered_at: UtcDateTime | None
     closed_at: UtcDateTime | None
+    cancelled_by_id: int | None
 
 
 class ReservationRead(ReservationSummary):
     listing: ListingRead
     meeting: MeetingRead | None = Field(description="The agreed meeting, if any.")
+
+
+class ReservationRequest(ReservationRead):
+    """The same reservation, as the seller sees it."""
+
+    buyer: PublicUser
 
 
 class HandoverCode(BaseModel):
@@ -108,7 +139,9 @@ class HandoverRead(BaseModel):
     listing: ListingRead
     buyer: PublicUser
     seller: PublicUser
-    price: int
+    variant: VariantChoice | None = None
+    quantity: int
+    price: int = Field(description="For all the units.")
     completed_at: UtcDateTime
     reviewed_by_me: bool
 

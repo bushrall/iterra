@@ -78,3 +78,36 @@ The server answers `{"detail": "...", "code": "offer_expired"}`. The app transla
 - A public profile has a name, username, wilaya, description, photo, listings and reviews. The e-mail address is only in `GET /me`.
 - Conversations, meeting places and codes are readable only by their two participants. Anyone else receives 404, so not even their existence is revealed.
 - Closing an account erases the name, e-mail, photo and description, and signs out every phone. The other person keeps their side of the history.
+
+## Sizes and colors
+
+A listing has either one quantity or several variants (size, color or both), each with its own units. Reserved and sold units are counted from the reservations of that variant, under the same row lock as before, so two buyers cannot get the same last unit. A listing is sold out only when no variant is left. `stock_service.py`.
+
+## Drafts
+
+Saved in SQLite 0.8 second after the last change, then sent to the account when the form is left or the app goes to the background. The newest edit wins. Drafts have their own table: nothing that lists items reads it. `draft_sync.dart`, `draft_service.py`.
+
+## Recommendations and similar items
+
+No external service: SQL picks a few hundred candidates, Python scores them.
+
+1. **Signals**: saved, reserved, bought, written about, opened, time spent, searched, shown and ignored, said "more" or "less". Old ones fade.
+2. **Taste**: sections, categories, sizes, brands, colors, prices and wilayas this person comes back to. With no signal, the chosen interests and wilaya, then popular and recent items.
+3. **Candidates**: from the taste, items close to a liked one, items liked by the same people, new and popular ones.
+4. **Rules**: never one's own, unavailable, removed, blocked or refused items.
+5. **Score**: a weighted sum, `DEFAULT_WEIGHTS` in `recommendation_service.py`.
+6. **Order**: each item is a little less welcome for every similar one already placed, and every seventh place is kept for a discovery.
+
+The page is kept for 30 minutes in `recommendation_profiles`; feedback applies at once. The answer has a reason code ("like something you saved"), never whose activity it comes from. "Liked by the same people" needs at least 3 people.
+
+`similarity.py` compares two items on category, section, type, size, color, brand, model, condition, price, distance and words. An unknown value counts little instead of being guessed. Four levels: very close, strong, related, alternative. With "same size only", the size is a condition and not a score.
+
+## Moderation
+
+| | Member | Moderator | Owner |
+|---|---|---|---|
+| Report, read decisions about oneself, appeal | yes | yes | yes |
+| Desk, reports, warn, limit an account, remove a listing | 404 | yes | yes |
+| Suspend, disable, give back, appeals, log | 404 | refused | yes |
+
+Roles come from the server's environment (`ITERRA_OWNER_EMAIL`, `ITERRA_MODERATOR_EMAILS`) and need a confirmed address. No request can change them. Suspending ends every session of the account in the same transaction. The person reads which rule it is about, never who reported or decided. An appeal changes nothing until the owner answers.

@@ -238,7 +238,7 @@ class EdBottomBar extends StatelessWidget {
 
 /// Category / tab chip with a superscript count ("Favourites ¹²").
 class EdChip extends StatelessWidget {
-  const EdChip({super.key, required this.label, this.count, this.selected = false, this.onTap, this.removable = false, this.icon});
+  const EdChip({super.key, required this.label, this.count, this.selected = false, this.onTap, this.removable = false, this.icon, this.crossed = false, this.semanticLabel});
 
   final String label;
   final int? count;
@@ -246,6 +246,10 @@ class EdChip extends StatelessWidget {
   final VoidCallback? onTap;
   final bool removable;
   final AppIcons? icon;
+
+  /// Struck through: it exists but cannot be chosen.
+  final bool crossed;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -256,7 +260,7 @@ class EdChip extends StatelessWidget {
       onTap: onTap,
       selected: selected,
       scale: .95,
-      semanticLabel: count == null ? label : '$label, $count',
+      semanticLabel: semanticLabel ?? (count == null ? label : '$label, $count'),
       child: AnimatedContainer(
         duration: EdMotion.of(context, EdMotion.fast),
         curve: EdMotion.ease,
@@ -270,7 +274,7 @@ class EdChip extends StatelessWidget {
         child: ExcludeSemantics(
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             if (icon != null) ...[AppIcon(icon!, size: 14, color: fg), const SizedBox(width: 6)],
-            Text(label, style: ed.t.small.copyWith(color: fg, fontWeight: FontWeight.w500)),
+            Text(label, style: ed.t.small.copyWith(color: fg, fontWeight: FontWeight.w500, decoration: crossed ? TextDecoration.lineThrough : null)),
             if (count != null)
               Transform.translate(
                 offset: const Offset(0, -5),

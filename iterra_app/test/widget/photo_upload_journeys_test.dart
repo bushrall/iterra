@@ -8,6 +8,7 @@ import 'package:iterra/data/models/new_listing.dart';
 import 'package:iterra/data/models/reference_data.dart';
 import 'package:iterra/data/photos/photo_issue.dart';
 import 'package:iterra/data/photos/photo_picker.dart';
+import 'package:iterra/data/reference/category_catalog.dart';
 import 'package:iterra/data/repositories/reference_repository.dart';
 import 'package:iterra/features/sell/presentation/controllers/sell_controller.dart';
 import 'package:iterra/features/sell/presentation/screens/published_screen.dart';
@@ -37,6 +38,7 @@ void main() {
   }
 
   Future<void> fill(WidgetTester tester) async {
+    await tapText(tester, CategoryCatalog.of('clothing').subcategories.first.label.en); // required for a new listing
     final fields = find.byType(EditableText);
     await tester.enterText(fields.first, 'Camel wool coat');
     await tester.enterText(fields.last, '4800');

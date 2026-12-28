@@ -25,6 +25,9 @@ class ConversationRecord(Base):
     # Id of the last message each person has read.
     buyer_read_id: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     seller_read_id: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Grows with every edited or deleted message, so that a phone can ask for
+    # "what changed since revision N" (new messages are found by their id).
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, index=True)
 
@@ -56,3 +59,34 @@ class MessageRecord(Base):
     meeting_id: Mapped[int | None] = mapped_column(ForeignKey("meetings.id"))
     client_id: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Deleted for everyone: the text and the photo are erased, the row stays.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Conversation revision of the last edit or deletion; 0: never changed.
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+
+class HiddenMessageRecord(Base):
+    """A message one person deleted for themselves only."""
+
+    __tablename__ = "hidden_messages"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    message_id: Mapped[int] = mapped_column(ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class ConversationStateRecord(Base):
+    """How one person keeps a conversation in their own inbox. No row: as usual."""
+
+    __tablename__ = "conversation_states"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    flagged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The person deleted the conversation up to this message: they never see
+    # those again, and the conversation comes back only with a newer one.
+    cleared_id: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")

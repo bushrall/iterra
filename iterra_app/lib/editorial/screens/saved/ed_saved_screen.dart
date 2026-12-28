@@ -5,8 +5,10 @@ import 'package:provider/provider.dart';
 import '../../../app/routes/route_names.dart';
 import '../../../core/icons/app_icons.dart';
 import '../../../core/l10n/app_strings.dart';
+import '../../../core/utils/app_clock.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../data/models/listing.dart';
+import '../../../data/models/reservation.dart';
 import '../../../data/models/saved_search.dart';
 import '../../../data/repositories/listing_repository.dart';
 import '../../../data/repositories/reference_repository.dart';
@@ -17,10 +19,12 @@ import '../../../features/saved/presentation/screens/saved_screen.dart' show Sav
 import '../../../features/search/presentation/controllers/listing_search_controller.dart';
 import '../../../shared/widgets/feedback/app_toast.dart';
 import '../../../shared/widgets/feedback/offline_strip.dart';
+import '../../../shared/widgets/indicators/status_label.dart';
 import '../../../shared/widgets/inputs/selection_controls.dart';
 import '../../design/ed_theme.dart';
 import '../../design/ed_tokens.dart';
 import '../../widgets/ed_buttons.dart';
+import '../../widgets/ed_deals.dart';
 import '../../widgets/ed_layout.dart';
 import '../../widgets/ed_products.dart';
 import '../../widgets/ed_text.dart';
@@ -56,7 +60,8 @@ class _EdSavedScreenState extends State<EdSavedScreen> {
     final favIds = context.watch<FavoritesController>().ids;
     final favs = _previewEmpty ? const <Listing>[] : context.watch<ListingRepository>().byIds(favIds);
     final searches = context.watch<ListingSearchController>().savedSearches;
-    final reservations = context.watch<ConversationsController>().reservations;
+    final deals = context.watch<ConversationsController>();
+    final reserved = deals.reservations.length + deals.pendingReservations.length;
     void select(SavedTab t) => setState(() {
           _tab = t;
           _previewEmpty = false;
@@ -79,7 +84,7 @@ class _EdSavedScreenState extends State<EdSavedScreen> {
           child: EdChipRow(children: [
             EdChip(label: s.tabFavourites, count: favs.length, selected: _tab == SavedTab.fav, onTap: () => select(SavedTab.fav)),
             EdChip(label: s.tabSearches, count: searches.length, selected: _tab == SavedTab.searches, onTap: () => select(SavedTab.searches)),
-            EdChip(label: s.tabReserved, count: reservations.length, selected: _tab == SavedTab.res, onTap: () => select(SavedTab.res)),
+            EdChip(label: s.tabReserved, count: reserved, selected: _tab == SavedTab.res, onTap: () => select(SavedTab.res)),
           ]),
         ),
         const SliverToBoxAdapter(child: SizedBox(height: EdSpace.xl)),
@@ -180,37 +185,63 @@ class _Reservations extends StatelessWidget {
     final repo = context.watch<ListingRepository>();
     final users = context.watch<UserRepository>();
     final places = context.read<ReferenceRepository>().meetingPlaces;
-    if (deals.reservations.isEmpty) return EdEmptyState(title: s.noReservations, body: context.isLive ? s.noReservationsLive : s.noReservationsBody);
+    final pending = deals.pendingReservations;
+    final past = deals.pastReservations;
+    if (deals.reservations.isEmpty && pending.isEmpty && past.isEmpty) {
+      return EdEmptyState(title: s.noReservations, body: context.isLive ? s.noReservationsLive : s.noReservationsBody);
+    }
+    final now = AppClock.now();
+    // Every one of them, whatever its state, opens its own page.
+    Widget line(Reservation r, String meta, String detail) {
+      final l = repo.byId(r.listingId);
+      return EdLine(
+        listing: l,
+        meta: '${users.byId(l.sellerId).name} · $meta',
+        detail: [if (r.variant case final v?) context.loc(v.label), if (r.quantity > 1) s.units(r.quantity), detail].join(' · '),
+        trailing: context.isLive ? StatusLabel(StatusKind.ofReservation(r.status)) : null,
+        onTap: () => context.push(Routes.reservation(l.id)),
+      );
+    }
+
+    Widget section(String title) => Padding(
+          padding: const EdgeInsets.only(top: EdSpace.lg, bottom: 4),
+          child: Semantics(header: true, child: EdLabel(title, color: ed.c.ink3)),
+        );
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: EdSpace.gutter),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (pending.isNotEmpty) section(s.awaitingSeller),
+        for (final r in pending) line(r, s.hoursShort(r.hoursLeft), '${s.answerUntil} ${s.relativeDayTime(r.heldUntil, now)}'),
+        if (pending.isNotEmpty && deals.reservations.isNotEmpty) section(s.heldForYou),
         for (final r in deals.reservations)
           Builder(builder: (context) {
-            final l = repo.byId(r.listingId);
-            final seller = users.byId(l.sellerId);
             final meeting = r.meetingAgreed ? deals.agreedMeeting(r.conversationId) : null;
-            return EdLine(
-              listing: l,
-              meta: '${seller.name} · ${s.hoursShort(r.hoursLeft)}',
-              detail: meeting == null
+            return line(
+              r,
+              s.hoursShort(r.hoursLeft),
+              meeting == null
                   ? s.noMeetingYet
                   : s.meetAt(s.weekdayTime(meeting.at), meeting.place ?? context.loc(places[meeting.placeIndex.clamp(0, places.length - 1)].name).split(',').first),
-              onTap: () => context.push(Routes.reservation(l.id)),
             );
           }),
-        const SizedBox(height: EdSpace.xl),
-        Semantics(
-          container: true,
-          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Expanded(child: EdLabel(s.reservedTotal, color: ed.c.ink3)),
-            Text.rich(TextSpan(children: [
-              TextSpan(text: Formatters.amount(deals.reservedTotal), style: ed.t.priceLarge),
-              TextSpan(text: ' ${s.currency}', style: ed.t.label.copyWith(color: ed.c.ink3)),
-            ])),
-          ]),
-        ),
-        const SizedBox(height: 6),
-        Text(s.payEachMeeting, style: ed.t.small.copyWith(color: ed.c.ink3)),
+        if (deals.reservations.isNotEmpty) ...[
+          const SizedBox(height: EdSpace.xl),
+          Semantics(
+            container: true,
+            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Expanded(child: EdLabel(s.reservedTotal, color: ed.c.ink3)),
+              Text.rich(TextSpan(children: [
+                TextSpan(text: Formatters.amount(deals.reservedTotal), style: ed.t.priceLarge),
+                TextSpan(text: ' ${s.currency}', style: ed.t.label.copyWith(color: ed.c.ink3)),
+              ])),
+            ]),
+          ),
+          const SizedBox(height: 6),
+          Text(s.payEachMeeting, style: ed.t.small.copyWith(color: ed.c.ink3)),
+        ],
+        if (past.isNotEmpty) section(s.pastReservations),
+        for (final r in past.take(20)) line(r, Formatters.date(r.requestedAt ?? r.heldUntil), reservationOutcome(s, r.status, selling: false)),
       ]),
     );
   }

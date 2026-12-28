@@ -48,7 +48,7 @@ def offer(person, chat, amount, **extra):
 
 
 def reserve(person, chat):
-    return person.ok("POST", f"/conversations/{chat}/reservation")["conversation"]["reservations"][-1]
+    return person.reserve(chat)
 
 
 def hand_over(giver, receiver, reservation):
@@ -232,7 +232,7 @@ def test_repeating_an_action_changes_nothing(buyer, seller, chat):
     seller.ok("POST", f"/reservations/{reservation['id']}/cancel")
     view = seller.ok("POST", f"/reservations/{reservation['id']}/cancel")
     assert [m["event"] or m["kind"] for m in view["messages"]] == [
-        "offer", "offer_accepted", "reservation", "reservation_cancelled",
+        "offer", "offer_accepted", "reservation", "reservation_confirmed", "reservation_cancelled",
     ]  # fmt: skip
 
 
@@ -240,12 +240,13 @@ def test_repeating_an_action_changes_nothing(buyer, seller, chat):
 def test_reserving_at_the_agreed_price(server, buyer, seller, item, chat):
     seller.ok("POST", f"/offers/{offer(buyer, chat, 4000)['id']}/accept")
     reservation = reserve(buyer, chat)
-    assert reservation["price"] == 4000 and reservation["status"] == "active"
+    assert reservation["price"] == 4000 and reservation["status"] == "active" and reservation["answered_at"]
     assert status_of(server, item) == "reserved"
     (mine,) = buyer.ok("GET", "/me/reservations")
     assert mine["listing"]["id"] == item["id"] and mine["meeting"] is None
     assert seller.ok("GET", "/me/reservations") == []
-    assert seller.notifications()[0] == "reservation_created"
+    assert seller.notifications()[0] == "reservation_requested"
+    assert buyer.notifications()[0] == "reservation_confirmed"
 
 
 def test_without_an_offer_the_asking_price_counts(buyer, item, chat):
@@ -270,6 +271,84 @@ def test_the_database_itself_refuses_a_second_active_reservation(buyer, chat, it
             "INSERT INTO reservations (conversation_id, listing_id, buyer_id, price, status, created_at, expires_at)"
             " SELECT conversation_id, listing_id, buyer_id, price, status, created_at, expires_at FROM reservations"
         )
+
+
+# ---- Requests: the seller decides ----
+def test_a_request_holds_nothing_until_the_seller_accepts(server, buyer, seller, item, chat):
+    request = buyer.ask_for(chat)
+    assert request["status"] == "pending" and status_of(server, item) == "active"
+    assert buyer.ask_for(chat)["id"] == request["id"]  # asked twice: one request
+    for path in ("handover-code", "accept"):
+        code = "seller_only" if path == "accept" else "reservation_pending"
+        refused(buyer.post(f"/reservations/{request['id']}/{path}"), 403 if path == "accept" else 409, code)
+    refused(buyer.post(f"/conversations/{chat}/offers", {"amount": 100}), 409, "reservation_pending")
+    (waiting,) = seller.ok("GET", "/me/reservation-requests")
+    assert (waiting["id"], waiting["buyer"]["display_name"], waiting["listing"]["id"]) == (request["id"], "Bilal", item["id"])
+    assert waiting["created_at"] and waiting["price"] == item["price"] and buyer.email not in str(waiting)
+    assert buyer.ok("GET", "/me/reservation-requests") == []
+
+    view = seller.ok("POST", f"/reservations/{request['id']}/accept")["conversation"]
+    assert view["reservations"][0]["status"] == "active" and view["listing"]["status"] == "reserved"
+    seller.ok("POST", f"/reservations/{request['id']}/accept")  # sent again: nothing more
+    refused(seller.post(f"/reservations/{request['id']}/reject"), 409, "reservation_closed")
+    assert buyer.notifications() == ["reservation_confirmed"]
+
+
+def test_accepting_one_request_answers_the_others(server, buyer, seller, item, chat):
+    others = [Person(server, name) for name in ("Chahra", "Djamel")]
+    chats = [o.open_chat(item["id"]) for o in others]
+    requests = [o.ask_for(c) for o, c in zip(others, chats)]
+    mine = buyer.ask_for(chat)
+    assert [r["id"] for r in seller.ok("GET", "/me/reservation-requests")] == [r["id"] for r in (*requests, mine)]
+    seller.ok("POST", f"/reservations/{mine['id']}/accept")
+    for other, other_chat, request in zip(others, chats, requests):
+        snapshot = other.ok("GET", f"/conversations/{other_chat}")
+        assert snapshot["conversation"]["reservations"][0]["status"] == "rejected"
+        assert snapshot["messages"][-1]["event"] == "reservation_unavailable"
+        assert other.notifications() == ["reservation_unavailable"]
+        refused(seller.post(f"/reservations/{request['id']}/accept"), 409, "reservation_closed")
+    # Free again: they may ask again.
+    seller.ok("POST", f"/reservations/{mine['id']}/cancel")
+    assert others[0].ask_for(chats[0])["status"] == "pending"
+
+
+def test_the_seller_rejects_a_request(server, buyer, seller, item, chat):
+    request = buyer.ask_for(chat)
+    refused(buyer.post(f"/reservations/{request['id']}/reject"), 403, "seller_only")
+    refused(seller.post(f"/reservations/{request['id']}/cancel"), 403, "buyer_only")
+    for _ in range(2):
+        seller.ok("POST", f"/reservations/{request['id']}/reject")
+    assert buyer.ok("GET", "/me/reservations")[0]["status"] == "rejected"
+    assert buyer.notifications() == ["reservation_rejected"] and status_of(server, item) == "active"
+    assert buyer.ask_for(chat)["id"] != request["id"]
+
+
+def test_the_buyer_withdraws_a_request(server, buyer, seller, item, chat):
+    request = buyer.ask_for(chat)
+    buyer.ok("POST", f"/reservations/{request['id']}/cancel")
+    refused(seller.post(f"/reservations/{request['id']}/accept"), 409, "reservation_closed")
+    assert seller.notifications()[0] == "reservation_request_cancelled" and status_of(server, item) == "active"
+
+
+def test_a_request_without_an_answer_lapses(server, buyer, seller, item, chat, engine):
+    request = buyer.ask_for(chat)
+    make_due(engine, "reservations", request["id"])
+    refused(seller.post(f"/reservations/{request['id']}/accept"), 409, "reservation_expired")
+    assert buyer.ok("GET", "/me/reservations")[0]["status"] == "expired"
+    assert buyer.notifications() == ["reservation_request_expired"] and status_of(server, item) == "active"
+
+
+def test_taking_an_item_down_closes_its_requests(buyer, seller, item, chat):
+    buyer.ask_for(chat)
+    seller.ok("DELETE", f"/listings/{item['id']}")
+    assert buyer.ok("GET", "/me/reservations")[0]["status"] == "rejected"
+    assert buyer.notifications() == ["reservation_unavailable"]
+
+
+def test_outsiders_cannot_answer_a_request(server, buyer, seller, chat):
+    request, outsider = buyer.ask_for(chat), Person(server, "Djamel")
+    for action in ("accept", "reject", "cancel"):
+        refused(outsider.post(f"/reservations/{request['id']}/{action}"), 404, "not_found")
 
 
 def test_only_the_buyer_reserves(seller, chat):

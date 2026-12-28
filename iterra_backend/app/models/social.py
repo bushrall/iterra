@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String
+from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.clock import utcnow
@@ -36,8 +36,17 @@ class ReportRecord(Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     reason: Mapped[str] = mapped_column(String(32), nullable=False)
     details: Mapped[str] = mapped_column(String(1000), nullable=False, default="")
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="received")
+    # submitted ("received" in rows from before moderation), under_review,
+    # action_required, resolved, dismissed
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="submitted", index=True)
+    conversation_id: Mapped[int | None] = mapped_column(
+        ForeignKey("conversations.id", name="fk_reports_conversation_id")
+    )
+    # What the listing, the profile and the conversation said when they were
+    # reported: a later edit or deletion does not erase it.
+    evidence: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class UploadRecord(Base):

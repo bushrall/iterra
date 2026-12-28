@@ -13,7 +13,19 @@ NotificationItem? notificationItem(NotificationDto n, {required DateTime now}) {
   final title = n.params['title']?.toString() ?? '';
   final raw = n.params['amount'];
   final amount = raw is num ? Formatters.amount(raw) : '';
-  final item = LocalizedText.all(title);
+  // "M · Black", in my language.
+  final variant = switch (n.params['variant']) {
+    final Map<String, dynamic> v => ListingDto.choiceOrNull(v)?.label,
+    _ => null,
+  };
+  final item = variant == null
+      ? LocalizedText.all(title)
+      : LocalizedText('$title · ${variant.en}', '$title · ${variant.fr}', '$title · ${variant.ar}');
+  final until = switch (DateTime.tryParse(n.params['until']?.toString() ?? '')) {
+    final d? => Formatters.date(d.toLocal()),
+    null => null,
+  };
+  final (untilEn, untilFr, untilAr) = until == null ? ('', '', '') : (' until $until', ' jusqu’au $until', ' حتى $until');
 
   final (NotificationKind, AppIcons, LocalizedText)? content = switch (n.kind) {
     'offer_received' => (
@@ -45,6 +57,96 @@ NotificationItem? notificationItem(NotificationDto n, {required DateTime now}) {
         NotificationKind.offer,
         AppIcons.clock,
         const LocalizedText('Your offer got no answer in time', 'Ton offre est restée sans réponse', 'لم يتلقَّ عرضك ردًا في الوقت المحدد'),
+      ),
+    'reservation_requested' => (
+        NotificationKind.reservation,
+        AppIcons.clock,
+        LocalizedText('$name asks to reserve your item', '$name demande à réserver ton objet', 'يطلب $name حجز غرضك'),
+      ),
+    'reservation_confirmed' => (
+        NotificationKind.reservation,
+        AppIcons.check,
+        LocalizedText('$name confirmed your reservation', '$name a confirmé ta réservation', 'أكد $name حجزك'),
+      ),
+    'reservation_rejected' => (
+        NotificationKind.reservation,
+        AppIcons.close,
+        LocalizedText('$name declined your request', '$name a refusé ta demande', 'رفض $name طلبك'),
+      ),
+    'reservation_unavailable' => (
+        NotificationKind.reservation,
+        AppIcons.lock,
+        const LocalizedText('The item you asked for was reserved for someone else', 'L’objet demandé a été réservé à quelqu’un d’autre', 'حُجز الغرض الذي طلبته لشخص آخر'),
+      ),
+    'reservation_not_enough' => (
+        NotificationKind.reservation,
+        AppIcons.lock,
+        const LocalizedText('Fewer units are left than you asked for', 'Il reste moins d’exemplaires que demandé', 'بقي أقل من الكمية التي طلبتها'),
+      ),
+    'reservation_request_cancelled' => (
+        NotificationKind.reservation,
+        AppIcons.close,
+        LocalizedText('$name withdrew the request', '$name a retiré sa demande', 'سحب $name الطلب'),
+      ),
+    'reservation_request_expired' => (
+        NotificationKind.reservation,
+        AppIcons.clock,
+        const LocalizedText('Your request got no answer in time', 'Ta demande est restée sans réponse', 'لم يُرد على طلبك في الوقت المحدد'),
+      ),
+    'report_updated' => (
+        NotificationKind.account,
+        AppIcons.flag,
+        const LocalizedText('Your report was reviewed. Thank you.', 'Ton signalement a été examiné. Merci.', 'رُوجع بلاغك. شكرًا لك.'),
+      ),
+    'account_warning' => (
+        NotificationKind.account,
+        AppIcons.warn,
+        const LocalizedText('A moderator sent you a warning. Please follow the rules of Iterra.', 'La modération t’adresse un avertissement. Merci de respecter les règles d’Iterra.', 'وجّه إليك الإشراف تحذيرًا. يُرجى احترام قواعد إيتيرا.'),
+      ),
+    'account_restricted' => (
+        NotificationKind.account,
+        AppIcons.warn,
+        LocalizedText('Your account is restricted$untilEn. You can read, but not publish or write.', 'Ton compte est limité$untilFr. Tu peux lire, mais pas publier ni écrire.', 'حسابك مقيّد$untilAr. يمكنك القراءة دون النشر أو الكتابة.'),
+      ),
+    'account_reinstated' => (
+        NotificationKind.account,
+        AppIcons.check,
+        const LocalizedText('Your account works normally again', 'Ton compte fonctionne de nouveau normalement', 'عاد حسابك إلى العمل بشكل طبيعي'),
+      ),
+    'listing_taken_down' => (
+        NotificationKind.account,
+        AppIcons.trash,
+        const LocalizedText('A moderator removed your listing', 'La modération a retiré ton annonce', 'أزال الإشراف إعلانك'),
+      ),
+    'listing_restored' => (
+        NotificationKind.account,
+        AppIcons.check,
+        const LocalizedText('Your listing is back on Iterra', 'Ton annonce est de retour sur Iterra', 'عاد إعلانك إلى إيتيرا'),
+      ),
+    'account_suspended' => (
+        NotificationKind.account,
+        AppIcons.warn,
+        LocalizedText('Your account was suspended$untilEn', 'Ton compte a été suspendu$untilFr', 'أُوقف حسابك$untilAr'),
+      ),
+    'account_disabled' => (
+        NotificationKind.account,
+        AppIcons.warn,
+        const LocalizedText('Your account was disabled', 'Ton compte a été désactivé', 'عُطّل حسابك'),
+      ),
+    'appeal_accepted' => (
+        NotificationKind.account,
+        AppIcons.check,
+        const LocalizedText('We looked again and took the decision back', 'Après réexamen, la décision est annulée', 'أعدنا النظر وألغينا القرار'),
+      ),
+    'appeal_rejected' => (
+        NotificationKind.account,
+        AppIcons.info,
+        const LocalizedText('We looked again: the decision stays', 'Après réexamen, la décision est maintenue', 'أعدنا النظر: يبقى القرار كما هو'),
+      ),
+    'appeal_received' => (
+        NotificationKind.account,
+        AppIcons.flag,
+        const LocalizedText('Somebody contests a decision', 'Quelqu’un conteste une décision', 'شخص يعترض على قرار'),
       ),
     'reservation_created' => (
         NotificationKind.reservation,
@@ -116,6 +218,18 @@ NotificationItem? notificationItem(NotificationDto n, {required DateTime now}) {
       'price_drop' => NotificationTarget.product,
       'handover_completed' => NotificationTarget.review,
       'review_received' => NotificationTarget.profile,
+      'report_updated' => NotificationTarget.reports,
+      'account_warning' ||
+      'account_restricted' ||
+      'account_suspended' ||
+      'account_disabled' ||
+      'account_reinstated' ||
+      'listing_taken_down' ||
+      'listing_restored' ||
+      'appeal_accepted' ||
+      'appeal_rejected' =>
+        NotificationTarget.decisions,
+      'appeal_received' => NotificationTarget.appeals,
       _ => NotificationTarget.conversation,
     },
     unread: n.unread,

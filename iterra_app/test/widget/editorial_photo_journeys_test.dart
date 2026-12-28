@@ -7,6 +7,7 @@ import 'package:iterra/core/l10n/app_strings.dart';
 import 'package:iterra/data/local/app_database.dart';
 import 'package:iterra/data/models/new_listing.dart';
 import 'package:iterra/data/models/reference_data.dart';
+import 'package:iterra/data/reference/category_catalog.dart';
 import 'package:iterra/data/remote/listing_dto.dart';
 import 'package:iterra/editorial/screens/product/ed_gallery_screen.dart';
 import 'package:iterra/editorial/screens/product/ed_product_screen.dart';
@@ -52,6 +53,7 @@ void main() {
   }
 
   Future<void> fill(WidgetTester tester) async {
+    await tapText(tester, CategoryCatalog.of('clothing').subcategories.first.label.en); // required for a new listing
     final fields = find.byType(EditableText);
     await tester.enterText(fields.first, 'Camel wool coat');
     await tester.enterText(fields.last, '4800');
@@ -109,9 +111,9 @@ void main() {
     // One database for both launches: the draft must survive a restart.
     final database = testDatabase();
     final sell = await openForm(tester, photos, api, database: database);
+    final before = sell.savedDrafts.length;
     await addPhotos(tester, photos, 2);
     await fill(tester);
-    final before = sell.savedDrafts.length;
     await tapButton(tester, en.saveDraft);
     await settle(tester);
     expect(sell.savedDrafts.length, before + 1);

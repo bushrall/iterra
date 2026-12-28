@@ -9,9 +9,11 @@ import '../../../core/l10n/app_strings.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/listing_photos.dart';
 import '../../../data/models/listing.dart';
+import '../../../data/models/variant.dart';
 import '../../../data/repositories/listing_repository.dart';
 import '../../../data/repositories/reference_repository.dart';
 import '../../../data/repositories/user_repository.dart';
+import '../../../features/discovery/taste_log.dart';
 import '../../../features/home/presentation/controllers/home_controller.dart';
 import '../../../features/home/presentation/widgets/why_sheet.dart';
 import '../../../features/messages/presentation/controllers/conversations_controller.dart';
@@ -34,7 +36,10 @@ import '../../widgets/ed_buttons.dart';
 import '../../widgets/ed_layout.dart';
 import '../../widgets/ed_photo.dart';
 import '../../widgets/ed_products.dart';
+import '../../widgets/ed_similar.dart';
+import '../../widgets/ed_stock.dart';
 import '../../widgets/ed_text.dart';
+import '../../widgets/ed_variants.dart';
 import '../../../core/utils/share_link.dart';
 import '../../../data/remote/api_exception.dart';
 import '../../../app/app_mode.dart';
@@ -53,14 +58,28 @@ class EdProductScreen extends StatefulWidget {
   State<EdProductScreen> createState() => _EdProductScreenState();
 }
 
-class _EdProductScreenState extends State<EdProductScreen> {
+class _EdProductScreenState extends State<EdProductScreen> with WidgetsBindingObserver {
   final _pages = PageController();
   int _page = 0;
   bool _loading = false;
 
+  /// The size and color being looked at.
+  late int? _variantId = context.read<ConversationsController>().chosenVariants[widget.listingId];
+
+  ListingVariant? _variant(Listing l) => l.variants.where((v) => v.id == _variantId).firstOrNull;
+
+  /// Time on this page while the app is on the screen.
+  final _looking = Stopwatch()..start();
+  late final TasteLog? _log = context.read<TasteLog?>();
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => state == AppLifecycleState.resumed ? _looking.start() : _looking.stop();
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _log?.opened(widget.listingId);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       context.read<HomeController>().recordView(widget.listingId);
@@ -81,6 +100,8 @@ class _EdProductScreenState extends State<EdProductScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _log?.stayed(widget.listingId, _looking.elapsed);
     _pages.dispose();
     super.dispose();
   }
@@ -112,7 +133,6 @@ class _EdProductScreenState extends State<EdProductScreen> {
     final r = l.priceRange;
     final fair = r.isFair(l.price);
     final fairLabel = !fair ? s.aboveTypical : r.isBelow(l.price) ? s.belowTypical : s.fairPrice;
-    final similar = repo.similarTo(l);
     final stage = l.isSold ? 3 : l.isReserved ? 1 : 0;
     final photoCount = ListingPhotos.pageCount(l);
     final title = context.loc(l.title);
@@ -180,7 +200,7 @@ class _EdProductScreenState extends State<EdProductScreen> {
               ),
             ),
             if (!l.isActive)
-              PositionedDirectional(bottom: 16, end: 18, child: EdOverlayTag(text: l.isSold ? s.statusSold : s.statusReserved)),
+              PositionedDirectional(bottom: 16, end: 18, child: EdOverlayTag(text: edUnavailable(s, l))),
           ]),
         ),
         // ── thumbnails ──
@@ -221,7 +241,7 @@ class _EdProductScreenState extends State<EdProductScreen> {
                 Wrap(crossAxisAlignment: WrapCrossAlignment.end, spacing: 10, runSpacing: 8, children: [
                   Text.rich(TextSpan(children: [
                     TextSpan(text: Formatters.amount(l.price), style: ed.t.priceLarge),
-                    TextSpan(text: ' ${s.currency}', style: ed.t.label.copyWith(color: ed.c.ink3)),
+                    TextSpan(text: l.isMultiple ? ' ${s.currency} ${s.perUnit}' : ' ${s.currency}', style: ed.t.label.copyWith(color: ed.c.ink3)),
                   ])),
                   if (l.wasPrice != null)
                     Padding(
@@ -237,6 +257,22 @@ class _EdProductScreenState extends State<EdProductScreen> {
                     ),
                   ),
                 ]),
+                if (l.stock case final stock?) ...[
+                  const SizedBox(height: EdSpace.md),
+                  Align(alignment: AlignmentDirectional.centerStart, child: EdAvailability(stock: _variant(l)?.stock ?? stock)),
+                ],
+                if (l.hasVariants && !l.isSold) ...[
+                  const SizedBox(height: EdSpace.lg),
+                  EdVariantPicker(
+                    listing: l,
+                    initial: _variantId,
+                    onChanged: (v) {
+                      final chosen = context.read<ConversationsController>().chosenVariants;
+                      v == null ? chosen.remove(l.id) : chosen[l.id] = v.id;
+                      setState(() => _variantId = v?.id);
+                    },
+                  ),
+                ],
               ]),
             ),
           ),
@@ -317,19 +353,7 @@ class _EdProductScreenState extends State<EdProductScreen> {
         SliverToBoxAdapter(child: EdIndexHeader(index: '04', title: s.howItStands)),
         SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.symmetric(horizontal: EdSpace.gutter), child: StatusPath(stage: stage))),
         // ── similar ──
-        if (similar.isNotEmpty) ...[
-          SliverToBoxAdapter(
-            child: EdIndexHeader(
-              index: '05',
-              title: s.similarItems,
-              onTap: () {
-                context.read<ListingSearchController>().browseCategory(l.categoryId);
-                context.push(Routes.results);
-              },
-            ),
-          ),
-          SliverToBoxAdapter(child: EdProductRail(listings: similar, tileWidth: 140, onOpen: (x) => context.push(Routes.product(x.id)))),
-        ],
+        SliverToBoxAdapter(child: EdSimilarSection(listing: l, index: '05')),
         if (!mine)
           SliverToBoxAdapter(
             child: Padding(
@@ -382,6 +406,7 @@ class _WordActions extends StatelessWidget {
         }),
         word(AppIcons.share, s.share, () => ShareLinks.shareListing(context, listing.id)),
         if (mine && context.isLive && listing.isActive) word(AppIcons.edit, s.editListing, () => context.push(Routes.editListing(listing.id))),
+        if (mine && listing.stock != null && !listing.isSold) word(AppIcons.box, s.stock, () => context.push(Routes.stock(listing.id))),
         if (!mine && seller.name.isNotEmpty) word(AppIcons.arrow, seller.firstName, () => context.push(Routes.seller(seller.id))),
       ]),
     );
@@ -464,6 +489,11 @@ class _ActionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.strings;
     final l = listing;
+    if (mine && l.isSold && l.stock != null) {
+      return EdBottomBar(children: [
+        Expanded(child: EdButton(label: s.addStock, icon: AppIcons.plus, square: true, expand: true, onPressed: () => context.push(Routes.stock(l.id)))),
+      ]);
+    }
     if (mine) {
       return EdBottomBar(children: [
         Expanded(child: EdButton(label: s.viewInMe, icon: AppIcons.user, square: true, expand: true, onPressed: () => context.go(Routes.me))),

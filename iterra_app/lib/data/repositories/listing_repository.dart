@@ -7,12 +7,17 @@ import '../mock/mock_listings.dart';
 import '../../core/utils/app_clock.dart';
 import '../models/listing.dart';
 import '../models/new_listing.dart';
+import '../models/recommendation.dart';
 import '../models/search_filters.dart';
+import '../models/stock.dart';
+import '../models/variant.dart';
 import '../remote/api_exception.dart';
 import '../remote/account_dto.dart';
 import '../remote/iterra_api.dart';
 import '../remote/listing_api_service.dart';
+import '../reference/category_catalog.dart';
 import '../remote/listing_dto.dart';
+import '../remote/stock_dto.dart';
 import 'user_repository.dart';
 
 /// The catalogue every screen reads. Notifies listeners when a listing is
@@ -128,6 +133,30 @@ class ListingRepository extends ChangeNotifier {
   List<Listing> similarTo(Listing listing, {int limit = 6}) =>
       _items.where((l) => _listed(l) && l.categoryId == listing.categoryId && l.id != listing.id).take(limit).toList();
 
+  /// The items comparable to [id], closest first, from the backend. In the
+  /// demo, and with a backend that cannot compare: the same category.
+  Future<SimilarItems> loadSimilar(String id, {int limit = 20, int offset = 0, bool sameSize = false}) async {
+    final number = ListingDto.serverId(id);
+    if (_market != null && number != null) {
+      try {
+        final page = await _market.similar(number, limit: limit, offset: offset, sameSize: sameSize);
+        final listings = putAll([for (final i in page.items) i.listing]);
+        return SimilarItems(
+          items: [for (final (i, l) in listings.indexed) SimilarItem(l.id, page.items[i].tier)],
+          total: page.total,
+          hasSize: page.hasSize,
+        );
+      } on ApiException catch (e) {
+        // "not_found" is about the item; without a code, about the address.
+        if (e.statusCode != 404 || e.code == 'not_found') rethrow;
+      }
+    }
+    final item = maybeById(id);
+    if (item == null || offset > 0) return const SimilarItems();
+    final items = [for (final l in similarTo(item)) SimilarItem(l.id, SimilarTier.related)];
+    return SimilarItems(items: items, total: items.length);
+  }
+
   List<Listing> underBudget([int limit = MockCuration.budgetLimit]) =>
       _items.where((l) => l.price <= limit && l.isActive).toList();
 
@@ -140,11 +169,13 @@ class ListingRepository extends ChangeNotifier {
     final r = _items.where((l) {
       if (!_listed(l)) return false;
       if (f.categoryId != null && l.categoryId != f.categoryId) return false;
-      if (l.price < f.minPrice || (f.maxPrice < SearchFilters.maxPriceLimit && l.price > f.maxPrice)) return false;
+      if (l.price < f.minPrice || (f.hasMaxPrice && l.price > f.maxPrice)) return false;
       if (f.conditions.isNotEmpty && !f.conditions.contains(l.condition)) return false;
       if (f.wilayas.isNotEmpty && !f.wilayas.contains(l.wilayaId)) return false;
+      if (!CategoryCatalog.matches(l, subcategoryId: f.subcategoryId, attributes: f.attributes)) return false;
       if (words.isNotEmpty) {
-        final hay = '${l.title.en} ${l.title.fr} ${l.title.ar} ${l.subtitle.en} ${l.subtitle.fr} ${l.subtitle.ar}'.toLowerCase();
+        final details = [for (final a in l.attributes) '${a.value.en} ${a.value.fr} ${a.value.ar}'].join(' ');
+        final hay = '${l.title.en} ${l.title.fr} ${l.title.ar} ${l.subtitle.en} ${l.subtitle.fr} ${l.subtitle.ar} $details'.toLowerCase();
         // Every word must match (a stem of 4+ letters is enough: "coats" → "coat").
         return words.every((w) => hay.contains(w) || (w.length > 4 && hay.contains(w.substring(0, w.length - 1))));
       }
@@ -217,6 +248,19 @@ class ListingRepository extends ChangeNotifier {
 
   /// Keeps a listing that came with something else (a chat, a reservation).
   Listing put(ListingDto dto) {
+    final listing = _place(dto);
+    notifyListeners();
+    return listing;
+  }
+
+  /// Several at once, told once.
+  List<Listing> putAll(Iterable<ListingDto> dtos) {
+    final listings = [for (final d in dtos) _place(d)];
+    if (listings.isNotEmpty) notifyListeners();
+    return listings;
+  }
+
+  Listing _place(ListingDto dto) {
     final listing = _adopt(dto);
     _kept.add(listing.id);
     final i = _items.indexWhere((l) => l.id == listing.id);
@@ -225,7 +269,6 @@ class ListingRepository extends ChangeNotifier {
     } else {
       _items[i] = listing;
     }
-    notifyListeners();
     return listing;
   }
 
@@ -257,18 +300,54 @@ class ListingRepository extends ChangeNotifier {
   /// Asks the server for matches; [search] then finds them too.
   Future<void> searchServer(SearchFilters filters) async {
     if (!canAskServer) return;
-    final page = await _market!.listings(filters: filters, limit: _page);
-    page.items.forEach(put);
+    // Sections and attributes are filtered on the phone: the server gives
+    // the whole category, page by page, up to [maxFeed] items.
+    var offset = 0;
+    int total;
+    do {
+      final page = await _market!.listings(filters: filters, offset: offset, limit: _page);
+      page.items.forEach(put);
+      if (page.items.isEmpty) break;
+      offset += page.items.length;
+      total = page.total;
+    } while (filters.hasDetails && offset < total && offset < maxFeed);
   }
 
   /// Changes my listing; [changes] uses the names of the API.
   Future<Listing> update(String id, Map<String, Object?> changes) async =>
       put(await _market!.updateListing(ListingDto.serverId(id)!, changes));
 
+  /// The history of my stock; the listing itself is brought up to date.
+  Future<List<StockMovement>> loadStock(String id) async => _putStock(await _market!.stock(ListingDto.serverId(id)!));
+
+  /// Sets how many units are left for new buyers, see [IterraApi.changeStock].
+  Future<List<StockMovement>> changeStock(String id, {required int available, required int expected, int? variantId}) async =>
+      _putStock(await _market!.changeStock(ListingDto.serverId(id)!, available: available, expected: expected, variantId: variantId));
+
+  /// Offers another size or color of my listing.
+  Future<List<StockMovement>> addVariant(String id, VariantChoice choice, {required int quantity}) async =>
+      _putStock(await _market!.addVariant(ListingDto.serverId(id)!, choice, quantity: quantity));
+
+  List<StockMovement> _putStock(StockDto dto) {
+    put(dto.listing);
+    return dto.history;
+  }
+
   /// Takes my listing down.
   Future<void> remove(String id) async {
     await _market!.removeListing(ListingDto.serverId(id)!);
     _items.removeWhere((l) => l.id == id);
+    notifyListeners();
+  }
+
+  /// Forgets what [userId] sells: one of us blocked the other.
+  void hideSeller(String userId) {
+    if (userId == AccountIds.me) return;
+    final gone = {for (final l in _items) if (l.sellerId == userId) l.id};
+    if (gone.isEmpty) return;
+    _kept.removeAll(gone);
+    _remoteIds.removeAll(gone);
+    _items.removeWhere((l) => gone.contains(l.id));
     notifyListeners();
   }
 

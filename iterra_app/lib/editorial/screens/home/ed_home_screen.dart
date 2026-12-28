@@ -11,6 +11,7 @@ import '../../../data/models/listing.dart';
 import '../../../data/remote/api_exception.dart';
 import '../../../data/repositories/listing_repository.dart';
 import '../../../data/repositories/reference_repository.dart';
+import '../../../features/discovery/picks_controller.dart';
 import '../../../features/home/presentation/controllers/home_controller.dart';
 import '../../../features/home/presentation/widgets/why_sheet.dart';
 import '../../../features/listings/logic/listing_cubit.dart';
@@ -150,13 +151,14 @@ class _Feed extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       EdEntrance(child: _Hero(photos: heroes)),
       const EdEntrance(delay: 2, child: _SearchBar()),
+      const EdEntrance(delay: 2, child: _AllCategoriesButton()),
       const EdEntrance(delay: 3, child: _CategoryShelf()),
       EdIndexHeader(index: next(), title: s.featuredThisWeek, onTap: () => context.push(Routes.collection('winter'))),
       _Featured(listings: heroes),
       const _DraftStrip(),
       EdIndexHeader(index: next(), title: s.justListed),
       const _JustListed(),
-      EdIndexHeader(index: next(), title: s.pickedForYou, actionLabel: s.whyThese, onTap: () => showWhySheet(context)),
+      EdIndexHeader(index: next(), title: s.pickedForYou, onTap: () => context.push(Routes.picked)),
       EdMosaic(listings: picked, showFavourite: true, onOpen: (l) => _open(context, l)),
       const _Promo(),
       if (recent.isNotEmpty) ...[
@@ -210,7 +212,13 @@ class _LiveFeed extends StatelessWidget {
     final wilaya = context.loc(context.read<ReferenceRepository>().wilaya(session.wilayaId).name);
     final newest = listings.search(const SearchFilters(sort: SortOrder.newest)).where((l) => l.isActive && l.imageUrls.isNotEmpty).take(3).toList();
     final saved = listings.mostSaved();
-    final picked = listings.matching(categories: session.categories, from: session.budget.start, to: session.budget.end);
+    final picks = context.watch<PicksController>();
+    // Before the first answer, and with a backend that cannot recommend: what
+    // fits the interests chosen at the start.
+    final reasons = {for (final p in picks.items.take(4)) p.listing.id: p.reason};
+    final picked = picks.items.isNotEmpty
+        ? [for (final p in picks.items.take(4)) p.listing]
+        : listings.matching(categories: session.categories, from: session.budget.start, to: session.budget.end);
     final budget = listings.underBudget().where((l) => l.sellerId != UserRepository.meId).take(6).toList();
     final near = listings.inWilaya(session.wilayaId);
     var n = 0;
@@ -218,14 +226,20 @@ class _LiveFeed extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       EdEntrance(child: _Hero(photos: newest, kicker: s.onSaleIn(near.length, wilaya))),
       const EdEntrance(delay: 2, child: _SearchBar()),
+      const EdEntrance(delay: 2, child: _AllCategoriesButton()),
       const _DraftStrip(),
       EdIndexHeader(index: next(), title: s.justListed),
       const _JustListed(),
       const EdEntrance(delay: 3, child: _CategoryShelf()),
       if (saved.isNotEmpty) ...[EdIndexHeader(index: next(), title: s.mostSaved), _Featured(listings: saved)],
       if (picked.isNotEmpty) ...[
-        EdIndexHeader(index: next(), title: s.pickedForYou, actionLabel: s.whyThese, onTap: () => showWhySheet(context)),
-        EdMosaic(listings: picked, showFavourite: true, onOpen: (l) => _open(context, l)),
+        EdIndexHeader(
+          index: next(),
+          title: s.pickedForYou,
+          actionLabel: picks.supported ? null : s.whyThese,
+          onTap: () => picks.supported ? context.push(Routes.picked) : showWhySheet(context),
+        ),
+        EdMosaic(listings: picked, showFavourite: true, captionOf: (l) => switch (reasons[l.id]) { final r? => s.pickReason(r), null => null }, onOpen: (l) => _open(context, l)),
       ],
       const _Promo(),
       if (recent.isNotEmpty) ...[
@@ -378,6 +392,25 @@ class _SearchBar extends StatelessWidget {
   }
 }
 
+/// Opens the categories index without scrolling down to the footer.
+class _AllCategoriesButton extends StatelessWidget {
+  const _AllCategoriesButton();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(EdSpace.gutter, EdSpace.sm, EdSpace.gutter, 0),
+        child: EdButton(
+          label: context.strings.edAllCategories,
+          icon: AppIcons.grid,
+          trailingIcon: AppIcons.forward,
+          style: EdButtonStyle.outline,
+          height: 48,
+          expand: true,
+          onPressed: () => context.push(Routes.categories),
+        ),
+      );
+}
+
 /// Horizontal category words (selected one large and dark, the others
 /// faded) above a shelf of that category's items.
 class _CategoryShelf extends StatefulWidget {
@@ -439,6 +472,9 @@ class _CategoryShelfState extends State<_CategoryShelf> {
       AnimatedSwitcher(
         duration: EdMotion.of(context, EdMotion.medium),
         switchInCurve: EdMotion.ease,
+        // Only the new row: the one before may have the same key when the
+        // listings change twice in a moment.
+        layoutBuilder: (current, _) => current ?? const SizedBox.shrink(),
         child: items.isEmpty
             ? Padding(
                 key: ValueKey('empty-${cat.id}'),

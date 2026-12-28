@@ -10,7 +10,7 @@ const mockCategories = <Category>[
     count: 1204,
     label: LocalizedText('Clothing', 'Vêtements', 'ملابس'),
     tint: TintFamily.plumMist,
-    sellHint: LocalizedText('Size, brand, measurements', 'Taille, marque, mesures', 'المقاس، العلامة، القياسات'),
+    sellHint: LocalizedText('Section, size, brand', 'Rayon, taille, marque', 'القسم، المقاس، العلامة'),
   ),
   Category(
     id: 'shoes',
@@ -18,7 +18,7 @@ const mockCategories = <Category>[
     count: 486,
     label: LocalizedText('Shoes', 'Chaussures', 'أحذية'),
     tint: TintFamily.silverGrey,
-    sellHint: LocalizedText('Guided details', 'Détails guidés', 'تفاصيل موجّهة'),
+    sellHint: LocalizedText('Section, size, brand', 'Rayon, pointure, marque', 'القسم، المقاس، العلامة'),
   ),
   Category(
     id: 'acc',
@@ -26,7 +26,7 @@ const mockCategories = <Category>[
     count: 392,
     label: LocalizedText('Bags & accessories', 'Sacs & accessoires', 'حقائب وإكسسوارات'),
     tint: TintFamily.plumMist,
-    sellHint: LocalizedText('Guided details', 'Détails guidés', 'تفاصيل موجّهة'),
+    sellHint: LocalizedText('Type, material, style', 'Type, matière, style', 'النوع، الخامة، الطراز'),
   ),
   Category(
     id: 'phones',
@@ -34,7 +34,7 @@ const mockCategories = <Category>[
     count: 312,
     label: LocalizedText('Phones', 'Téléphones', 'هواتف'),
     tint: TintFamily.coolBlue,
-    sellHint: LocalizedText('Storage, battery, network', 'Stockage, batterie, réseau', 'السعة، البطارية، الشبكة'),
+    sellHint: LocalizedText('Brand, model, storage, battery', 'Marque, modèle, stockage, batterie', 'العلامة، الطراز، السعة، البطارية'),
   ),
   Category(
     id: 'tech',
@@ -42,7 +42,7 @@ const mockCategories = <Category>[
     count: 455,
     label: LocalizedText('Electronics', 'Électronique', 'إلكترونيات'),
     tint: TintFamily.coolBlue,
-    sellHint: LocalizedText('Guided details', 'Détails guidés', 'تفاصيل موجّهة'),
+    sellHint: LocalizedText('Type, brand, features', 'Type, marque, caractéristiques', 'النوع، العلامة، المواصفات'),
   ),
   Category(
     id: 'home',
@@ -50,7 +50,7 @@ const mockCategories = <Category>[
     count: 618,
     label: LocalizedText('Home & furniture', 'Maison & meubles', 'منزل وأثاث'),
     tint: TintFamily.silverGrey,
-    sellHint: LocalizedText('Dimensions, material, assembly', 'Dimensions, matière, montage', 'الأبعاد، الخامة، التركيب'),
+    sellHint: LocalizedText('Type, material, dimensions', 'Type, matière, dimensions', 'النوع، الخامة، الأبعاد'),
   ),
   Category(
     id: 'leisure',
@@ -58,7 +58,7 @@ const mockCategories = <Category>[
     count: 207,
     label: LocalizedText('Books & leisure', 'Livres & loisirs', 'كتب وترفيه'),
     tint: TintFamily.plumMist,
-    sellHint: LocalizedText('Guided details', 'Détails guidés', 'تفاصيل موجّهة'),
+    sellHint: LocalizedText('Type, genre, language', 'Type, genre, langue', 'النوع، التصنيف، اللغة'),
   ),
   Category(
     id: 'vehicles',
@@ -66,7 +66,7 @@ const mockCategories = <Category>[
     count: 96,
     label: LocalizedText('Vehicles', 'Véhicules', 'مركبات'),
     tint: TintFamily.coolBlue,
-    sellHint: LocalizedText('Guided details', 'Détails guidés', 'تفاصيل موجّهة'),
+    sellHint: LocalizedText('Brand, year, mileage', 'Marque, année, kilométrage', 'العلامة، السنة، المسافة المقطوعة'),
   ),
   Category(
     id: 'other',
@@ -74,7 +74,7 @@ const mockCategories = <Category>[
     count: 140,
     label: LocalizedText('Something else', 'Autre chose', 'شيء آخر'),
     tint: TintFamily.silverGrey,
-    sellHint: LocalizedText('A simple, generic form', 'Un formulaire simple', 'نموذج عام وبسيط'),
+    sellHint: LocalizedText('Type and a few details', 'Type et quelques détails', 'النوع وبعض التفاصيل'),
   ),
 ];
 

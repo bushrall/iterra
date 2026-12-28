@@ -19,9 +19,6 @@ class PushInbox extends ChangeNotifier {
   /// How many arrived while the app was open.
   int get received => _received;
 
-  /// Shows the system's permission dialog. Set once Firebase has started.
-  Future<void> Function()? askPermission;
-
   /// Whether a notification that arrives now should be displayed. The app
   /// answers no for the conversation that is on the screen.
   bool Function(Map<String, String> data)? shouldShow;
@@ -56,6 +53,8 @@ class PushInbox extends ChangeNotifier {
     return switch (data['kind']) {
       'review_received' => '/seller/me',
       'price_drop' when listing != null => '/product/srv$listing',
+      'reservation_requested' when conversation == null => '/reservation-requests',
+      'report_updated' || 'account_warning' || 'account_restricted' || 'account_reinstated' || 'listing_taken_down' || 'listing_restored' || 'account_suspended' || 'account_disabled' || 'appeal_accepted' || 'appeal_rejected' || 'appeal_received' => '/notifications',
       _ when conversation != null => '/chat/c$conversation',
       _ when data.containsKey('kind') => '/notifications',
       _ => null,

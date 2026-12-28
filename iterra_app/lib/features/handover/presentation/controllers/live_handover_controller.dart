@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/utils/app_clock.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../data/models/conversation.dart';
+import '../../../../data/models/variant.dart';
 import '../../../../data/models/transaction_record.dart';
 import '../../../../data/remote/action_failures.dart';
 import '../../../../data/remote/api_exception.dart';
@@ -36,6 +37,8 @@ class LiveHandoverController extends ChangeNotifier implements HandoverControlle
   bool _iAmSeller = false;
   int _recordNo = 0;
   int? _price;
+  int _quantity = 1;
+  VariantChoice? _variant;
   DateTime? _completedAt;
   String? _recordDate;
   bool _completed = false;
@@ -59,6 +62,10 @@ class LiveHandoverController extends ChangeNotifier implements HandoverControlle
   bool get busy => _busy;
   @override
   int get price => _price ?? _listings.byId(_listingId).price;
+  @override
+  int get quantity => _quantity;
+  @override
+  VariantChoice? get variant => _variant;
   @override
   String get listingId => _listingId;
   @override
@@ -100,6 +107,8 @@ class LiveHandoverController extends ChangeNotifier implements HandoverControlle
     _iAmSeller = conversation?.role == ConversationRole.selling;
     _counterpartId = conversation?.userId;
     _price = id == null ? null : _deals.agreedPrice(id);
+    _quantity = id == null ? 1 : _deals.quantityIn(id);
+    _variant = id == null ? null : _deals.variantIn(id);
     _follow();
     _notify();
   }
@@ -113,6 +122,8 @@ class LiveHandoverController extends ChangeNotifier implements HandoverControlle
     _recordNo = record.recordNo;
     _recordDate = record.date;
     _price = record.amount;
+    _quantity = record.quantity;
+    _variant = record.variant;
     _completed = true;
     _notify();
   }
@@ -125,6 +136,8 @@ class LiveHandoverController extends ChangeNotifier implements HandoverControlle
     _recordNo = 0;
     _recordDate = null;
     _price = null;
+    _quantity = 1;
+    _variant = null;
     _completedAt = null;
     _completed = false;
     _code = null;

@@ -10,6 +10,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iterra/core/l10n/app_strings.dart';
 import 'package:iterra/core/utils/formatters.dart';
+import 'package:iterra/data/models/search_filters.dart';
+import 'package:iterra/data/repositories/listing_repository.dart';
 import 'package:iterra/features/messages/presentation/controllers/conversations_controller.dart';
 import 'package:iterra/shared/widgets/inputs/code_input.dart';
 import 'package:material_ui/material_ui.dart';
@@ -47,6 +49,7 @@ void main() {
     await desk.open(amina, '/sell');
     await desk.tap(amina, 'Clothing');
     await desk.isAt(amina, '/sell/form');
+    await desk.tap(amina, 'Women’s wear');
     await desk.tap(amina, s.addPhoto);
     await desk.sees(amina, '2/8');
     await desk.write(amina, amina.field(s.title), 'Wool coat, camel');
@@ -59,6 +62,11 @@ void main() {
     await desk.finds(amina, 'Wool coat, camel');
     final listingPage = amina.location;
     await desk.picture(amina, 'own_listing');
+
+    // The section went to the backend and comes back with the listing.
+    await yacine.read<ListingRepository>().searchServer(const SearchFilters(categoryId: 'clothing', subcategoryId: 'women'));
+    expect(yacine.read<ListingRepository>().search(const SearchFilters(categoryId: 'clothing', subcategoryId: 'women')), hasLength(1));
+    expect(yacine.read<ListingRepository>().search(const SearchFilters(categoryId: 'clothing', subcategoryId: 'men')), isEmpty);
 
     // 4. Yacine finds it by searching.
     yacine.push('/search');
@@ -102,8 +110,14 @@ void main() {
       await desk.until(p, () => p.read<ConversationsController>().agreedPrice(id) == 5200, 'the agreed price');
     }
 
-    // 9. and 10. He reserves; everybody sees the new status.
-    await desk.tap(yacine, s.reserve24);
+    // 9. and 10. He asks to reserve; nothing is held until she accepts.
+    await desk.tap(yacine, s.requestReservation);
+    await desk.sees(yacine, 'seller approval');
+    expect(yacine.read<ConversationsController>().hasReservation(chat.split('/').last), isFalse);
+    await desk.sees(amina, 'wants to');
+    await desk.picture(yacine, 'requested');
+    await desk.picture(amina, 'request_received');
+    await desk.tap(amina, s.accept);
     for (final p in [amina, yacine]) {
       await desk.until(p, () => p.read<ConversationsController>().hasReservation(chat.split('/').last), 'the reservation');
       await desk.picture(p, 'reserved');
@@ -181,6 +195,5 @@ Future<void> register(Desk desk, LivePhone p) async {
   await desk.tap(p, s.createAccount);
   await desk.tap(p, s.continueLabel);
   await desk.tap(p, s.buildMyFeed);
-  await desk.tap(p, s.notNow);
   await desk.isAt(p, '/home');
 }

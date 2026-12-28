@@ -97,28 +97,32 @@ class _ProfilePill extends StatelessWidget {
     final name = context.select<SessionController, String>((x) => x.displayName).split(' ').first;
     final me = context.watch<UserRepository>().me;
     final fg = selected ? c.onInverse : c.onFloat;
-    return Pressable(
-      onTap: onTap,
-      selected: selected,
-      scale: .96,
-      semanticLabel: s.navMe,
-      child: AnimatedContainer(
-        duration: EdMotion.of(context, EdMotion.medium),
-        curve: EdMotion.ease,
-        height: 52,
-        padding: const EdgeInsetsDirectional.fromSTEB(5, 5, 16, 5),
-        decoration: _floatDecoration(c, color: selected ? c.inverse : null),
-        child: ExcludeSemantics(
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Avatar(asset: me.avatar, name: me.name, size: 42),
-            const SizedBox(width: 9),
-            Flexible(
-              child: Text(s.edHi(name), maxLines: 1, overflow: TextOverflow.ellipsis, style: ed.t.small.copyWith(color: fg, fontWeight: FontWeight.w500, fontSize: 13)),
-            ),
-          ]),
+    return LayoutBuilder(builder: (context, limits) {
+      // On the narrowest phones only the picture fits.
+      final named = limits.maxWidth >= 110;
+      return Pressable(
+        onTap: onTap,
+        selected: selected,
+        scale: .96,
+        semanticLabel: s.navMe,
+        child: AnimatedContainer(
+          duration: EdMotion.of(context, EdMotion.medium),
+          curve: EdMotion.ease,
+          height: 52,
+          padding: named ? const EdgeInsetsDirectional.fromSTEB(5, 5, 16, 5) : const EdgeInsets.all(4),
+          decoration: _floatDecoration(c, color: selected ? c.inverse : null),
+          child: ExcludeSemantics(
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Avatar(asset: me.avatar, name: me.name, size: 42),
+              if (named) const SizedBox(width: 9),
+              if (named) Flexible(
+                child: Text(s.edHi(name), maxLines: 1, overflow: TextOverflow.ellipsis, style: ed.t.small.copyWith(color: fg, fontWeight: FontWeight.w500, fontSize: 13)),
+              ),
+            ]),
+          ),
         ),
-      ),
-    );
+      );
+    });
   }
 }
 

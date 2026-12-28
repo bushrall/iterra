@@ -57,7 +57,7 @@ DateTime get mockHoldC3 => AppClock.hoursFromNow(9);
 /// An expired reservation (shown from the "Reservation expired" notification):
 /// it ended yesterday at 18:00.
 Reservation get mockExpiredReservation =>
-    Reservation(listingId: 'l20', conversationId: 'nl20', heldUntil: AppClock.dayAt(-1, 18), code: 'R-0399', expired: true);
+    Reservation(listingId: 'l20', conversationId: 'nl20', heldUntil: AppClock.dayAt(-1, 18), code: 'R-0399', status: ReservationStatus.expired);
 
 /// Drafts waiting on the dashboard.
 const mockDrafts = <SavedDraft>[

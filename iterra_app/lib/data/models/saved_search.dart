@@ -44,8 +44,11 @@ class SavedSearch {
         'seenAt': seenAt?.toIso8601String(),
         'text': filters.query,
         'category': filters.categoryId,
+        'section': filters.subcategoryId,
+        'attributes': {for (final e in filters.attributes.entries) e.key: [...e.value]},
         'min': filters.minPrice,
-        'max': filters.maxPrice,
+        // Null: no limit.
+        'max': filters.hasMaxPrice ? filters.maxPrice : null,
         'conditions': [for (final c in filters.conditions) c.name],
         'wilayas': [...filters.wilayas],
       };
@@ -59,8 +62,14 @@ class SavedSearch {
         filters: SearchFilters(
           query: json['text'] as String,
           categoryId: json['category'] as String?,
+          subcategoryId: json['section'] as String?,
+          attributes: {
+            for (final e in (json['attributes'] as Map<String, dynamic>? ?? const {}).entries) e.key: {for (final v in e.value as List) v as String},
+          },
           minPrice: json['min'] as int,
-          maxPrice: json['max'] as int,
+          // Searches saved before sections existed wrote the top of the
+          // slider for "no limit".
+          maxPrice: json['attributes'] == null && json['max'] == SearchFilters.maxPriceLimit ? null : json['max'] as int?,
           conditions: {for (final c in json['conditions'] as List) ?ItemCondition.values.asNameMap()[c]},
           wilayas: {for (final w in json['wilayas'] as List) w as String},
         ),

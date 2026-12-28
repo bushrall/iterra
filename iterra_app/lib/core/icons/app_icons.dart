@@ -19,6 +19,7 @@ enum AppIcons {
   bell(r'<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4"/>'),
   gear(r'<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/>'),
   pin(r'<path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>'),
+  thumbtack(r'<path d="M9 4h6l-1 6 3 3.5H7L10 10zM12 13.5V20"/>'),
   clock(r'<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>'),
   check(r'<path d="m5 12.5 4.5 4.5L19 7.5"/>'),
   camera(r'<path d="M4 8h3.5L9 5.5h6L16.5 8H20v11H4z"/><circle cx="12" cy="13" r="3.5"/>'),

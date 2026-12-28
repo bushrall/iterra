@@ -10,7 +10,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
 from app.core.config import Settings, get_settings
-from app.core.deps import CallerDep, DbDep
+from app.core.deps import MemberDep, DbDep
 from app.core.rate_limit import RateLimiter
 from app.schemas.upload import UploadedImage, UploadResult
 from app.services.image_storage import (
@@ -78,7 +78,7 @@ async def _read_bounded(file: UploadFile, limit: int) -> bytes:
     },
 )
 async def upload_images(
-    caller: CallerDep,
+    caller: MemberDep,
     db: DbDep,
     files: Annotated[list[UploadFile], File(description="The images, field name `files`.")],
     settings: Annotated[Settings, Depends(get_settings)],

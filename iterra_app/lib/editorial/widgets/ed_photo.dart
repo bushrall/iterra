@@ -26,9 +26,14 @@ class EdPhoto extends StatelessWidget {
     this.fit = BoxFit.cover,
     this.showStatus = true,
     this.semanticLabel,
+    this.pixels,
   });
 
   final Listing listing;
+
+  /// Width to load it at; null: enough for a page. More only where it can be
+  /// zoomed.
+  final int? pixels;
 
   /// Which photo (0 = cover).
   final int index;
@@ -44,12 +49,12 @@ class EdPhoto extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final photos = ListingPhotos.of(listing);
+    final photos = ListingPhotos.of(listing, width: pixels ?? 1080);
     final c = context.ed.c;
     Widget body = photos.isEmpty
         ? _Plate(listing: listing)
         : Image(
-            image: ResizeImage.resizeIfNeeded(720, null, photos[index % photos.length]),
+            image: ResizeImage.resizeIfNeeded(pixels ?? 720, null, photos[index % photos.length]),
             fit: fit,
             width: double.infinity,
             height: double.infinity,
@@ -71,7 +76,7 @@ class EdPhoto extends StatelessWidget {
         PositionedDirectional(
           top: 10,
           start: 10,
-          child: EdOverlayTag(text: listing.isSold ? context.strings.statusSold : context.strings.statusReserved),
+          child: EdOverlayTag(text: edUnavailable(context.strings, listing)),
         ),
       ]);
     }
@@ -83,6 +88,9 @@ class EdPhoto extends StatelessWidget {
     return aspectRatio == null ? framed : AspectRatio(aspectRatio: aspectRatio!, child: framed);
   }
 }
+
+/// Why an item cannot be asked for now.
+String edUnavailable(AppStrings s, Listing l) => !l.isSold ? s.statusReserved : l.stock == null ? s.statusSold : s.soldOut;
 
 /// Small label floating on a photo ("SOLD", "RESERVED", "1/3").
 class EdOverlayTag extends StatelessWidget {

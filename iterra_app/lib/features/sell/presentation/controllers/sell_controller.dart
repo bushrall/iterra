@@ -11,9 +11,12 @@ import '../../../../data/models/listing.dart';
 import '../../../../data/models/listing_draft.dart';
 import '../../../../data/models/new_listing.dart';
 import '../../../../data/models/reference_data.dart';
+import '../../../../data/models/variant.dart';
 import '../../../../data/photos/photo_issue.dart';
 import '../../../../data/photos/photo_services.dart';
+import '../../../../data/reference/category_catalog.dart';
 import '../../../../data/repositories/activity_repository.dart';
+import '../../../../data/repositories/draft_sync.dart';
 import '../../../../data/repositories/listing_repository.dart';
 import '../../../../data/remote/api_exception.dart';
 import '../../../../data/repositories/user_repository.dart';
@@ -53,6 +56,11 @@ class UploadItem {
 /// "upload failed") until it is published. Without a store, drafts live
 /// in memory only, as before.
 ///
+/// The open form is saved the same way a moment after each change, so that a
+/// phone call or a crash loses nothing. With a [DraftSync] (the live app) the
+/// drafts belong to the account signed in ([useAccount]) and are also kept by
+/// the backend, without their photos.
+///
 /// When [photos] are given (the app passes [PhotoServices.device]), photos
 /// are real: Add opens the gallery, each photo is copied into the app's
 /// storage and saved with the draft, and publishing uploads every photo
@@ -62,7 +70,7 @@ class UploadItem {
 /// restart never uploads a photo twice or creates the listing twice.
 /// Without [photos] the simulated photos and upload queue stay as before.
 class SellController extends ChangeNotifier {
-  SellController(this._listings, this._activity, {Random? random, this._publisher, this._draftStore, this._photos, this._wilayaId}) : _random = random ?? Random(7);
+  SellController(this._listings, this._activity, {Random? random, this._publisher, this._draftStore, this._photos, this._wilayaId, this._draftSync}) : _random = random ?? Random(7);
 
   final ListingRepository _listings;
   final ActivityRepository _activity;
@@ -70,6 +78,10 @@ class SellController extends ChangeNotifier {
   final ListingPublisher? _publisher;
   final DraftLocalDataSource? _draftStore;
   final PhotoServices? _photos;
+  final DraftSync? _draftSync;
+
+  /// The account the drafts belong to. Null: nobody is signed in, or the demo.
+  int? _owner;
 
   /// The seller's wilaya, from their profile. Null: Alger, as in the demo.
   final String Function()? _wilayaId;
@@ -95,6 +107,12 @@ class SellController extends ChangeNotifier {
   UploadPhase _phase = UploadPhase.done;
   String? _publishedId;
   String? _resumedDraftId;
+
+  /// The saved draft as it was when the form opened it.
+  SavedDraft? _original;
+  bool _autosaved = false;
+  Timer? _autosaveTimer;
+  static const _autosaveAfter = Duration(milliseconds: 800);
   int _publishedNo = 252;
 
   ListingDraft? get draft => _draft;
@@ -147,7 +165,13 @@ class SellController extends ChangeNotifier {
     final store = _draftStore;
     if (store == null) return;
     try {
-      final saved = await store.getAll();
+      late List<SavedDraft> saved;
+      late Future<void> writes;
+      do {
+        writes = _draftWrites;
+        await writes;
+        saved = await store.getAll(owner: _owner);
+      } while (!identical(writes, _draftWrites)); // changed while it was read
       if (_disposed) return;
       _activity.drafts
         ..clear()
@@ -160,6 +184,36 @@ class SellController extends ChangeNotifier {
       debugPrint('Iterra: could not read saved drafts: $e');
     }
     if (!_disposed) notifyListeners();
+  }
+
+  /// Shows the drafts of [account] from now on. Those written before anybody
+  /// signed in become theirs.
+  Future<void> useAccount(int? account) async {
+    if (_draftSync == null || account == _owner) return;
+    autosaveNow();
+    if (account != null && _owner != account) {
+      final hadForm = _draft != null && _lastOwner != null && _lastOwner != account;
+      if (hadForm) _close();
+      _lastOwner = account;
+      _owner = account;
+      _writeDraft((store) => store.adopt(account));
+    } else {
+      _owner = account;
+    }
+    await loadSavedDrafts();
+    await syncDrafts();
+  }
+
+  /// Who was signed in last: their open form is not for the next person.
+  int? _lastOwner;
+
+  /// Sends the drafts to the account and fetches those of its other phones.
+  Future<void> syncDrafts() async {
+    final (sync, owner) = (_draftSync, _owner);
+    if (sync == null || owner == null || _disposed) return;
+    await _draftWrites;
+    final changed = await sync.run(owner, open: _draft == null ? null : _resumedDraftId);
+    if (changed && !_disposed && owner == _owner) await loadSavedDrafts();
   }
 
   /// Completes when every draft write started so far has finished
@@ -196,7 +250,8 @@ class SellController extends ChangeNotifier {
     } else {
       _activity.drafts[at] = saved;
     }
-    return _writeDraft((store) => store.save(saved));
+    final owner = _owner;
+    return _writeDraft((store) => store.save(saved, owner: owner));
   }
 
   /// Removes the saved draft [id] from the list and from the phone.
@@ -204,6 +259,7 @@ class SellController extends ChangeNotifier {
     _activity.drafts.removeWhere((x) => x.id == id);
     _writeDraft((store) => store.delete(id));
     unawaited(_sweepPhotoFiles());
+    unawaited(syncDrafts());
   }
 
   /// Deletes photo files that no saved draft and not the open form refer
@@ -215,8 +271,11 @@ class SellController extends ChangeNotifier {
     final photos = _photos;
     if (photos == null || !_draftsLoaded) return;
     await _draftWrites;
+    // Also those of the other accounts used on this phone.
+    final saved = await _draftStore?.photoPaths();
     if (_disposed || _picking || _draftStoreError != null) return;
     final keep = <String>{
+      ...?saved,
       for (final d in _activity.drafts)
         for (final p in d.photos) p.localPath,
       for (final p in _draft?.photos ?? const <DraftPhoto>[]) ?p.localPath,
@@ -249,13 +308,25 @@ class SellController extends ChangeNotifier {
   /// Starts a new draft for [categoryId]: with real photos it starts
   /// empty; with simulated photos one cover photo is already in.
   void startDraft(String categoryId) {
+    autosaveNow();
+    _close();
     _draft = ListingDraft(
       categoryId: categoryId,
       photos: usesRealPhotos ? [] : [DraftPhoto(variant: 0, originalMb: 4.2, compressedKb: 380)],
       savedAt: Formatters.clock(AppClock.now()),
     );
-    _publishKey = null;
     notifyListeners();
+  }
+
+  /// Forgets the open form.
+  void _close() {
+    _autosaveTimer?.cancel();
+    _autosaveTimer = null;
+    _autosaved = false;
+    _original = null;
+    _resumedDraftId = null;
+    _publishKey = null;
+    _draft = null;
   }
 
   ListingDraft get _d {
@@ -386,8 +457,21 @@ class SellController extends ChangeNotifier {
   void setTitle(String v) => _set(() => _d.title = v);
   void setDescription(String v) => _set(() => _d.description = v);
   void setPrice(String v) => _set(() => _d.price = v.replaceAll(RegExp(r'\D'), ''));
+  void setQuantity(String v) => _set(() => _d.quantity = v);
+  void setVariants(List<DraftVariant> v) => _set(() => _d.variants = v);
+  void setWilaya(String id) => _set(() => _d.wilayaId = id);
   void setField(String key, String v) => _set(() => _d.fieldValues[key] = v);
-  void setChip(String key, int i) => _set(() => _d.chipValues[key] = i);
+
+  /// Replaces the category details (section and attributes) of the draft.
+  void setDetails(CategoryDetails details) => _set(() {
+        _d.chipValues.clear();
+        _d.fieldValues
+          ..clear()
+          ..addAll(details.values);
+        final section = details.subcategoryId;
+        if (section != null) _d.fieldValues[CategoryCatalog.sectionKey] = section;
+        if (_d.variants.isNotEmpty) _d.variants = CategoryCatalog.variantsFor(_d.categoryId, section, _d.variants);
+      });
   void setCondition(ItemCondition c) => _set(() => _d.condition = c);
   void toggleOffers() => _set(() => _d.openToOffers = !_d.openToOffers);
 
@@ -396,10 +480,27 @@ class SellController extends ChangeNotifier {
     _touch();
   }
 
-  /// Autosave stamp.
+  /// Autosave: the time shown in the form, and the draft on the phone.
   void _touch() {
     _d.savedAt = Formatters.clock(AppClock.now());
+    if (_draftStore != null) {
+      _autosaveTimer?.cancel();
+      _autosaveTimer = Timer(_autosaveAfter, autosaveNow);
+    }
     notifyListeners();
+  }
+
+  /// Writes what is waiting to be saved (the app goes to the background, the
+  /// form closes).
+  void autosaveNow() {
+    if (_autosaveTimer == null) return;
+    _autosaveTimer?.cancel();
+    _autosaveTimer = null;
+    final d = _draft;
+    // While it is being published, the upload saves it.
+    if (d == null || _phase == UploadPhase.uploading || (_resumedDraftId == null && d.isEmpty)) return;
+    _autosaved = true;
+    _keepSaved(SavedDraft.fromDraft(_resumedDraftId ??= _newDraftId(), d, publishKey: _publishKey));
   }
 
   /// Saves the draft to the dashboard (and the phone) and clears the form.
@@ -408,21 +509,27 @@ class SellController extends ChangeNotifier {
     final d = _draft;
     if (d == null) return;
     _keepSaved(SavedDraft.fromDraft(_resumedDraftId ?? _newDraftId(), d, publishKey: _publishKey));
-    _resumedDraftId = null;
-    _publishKey = null;
-    _draft = null;
+    _close();
+    notifyListeners();
+    unawaited(_sweepPhotoFiles());
+    unawaited(syncDrafts());
+  }
+
+  /// Leaves the form without its changes: a new draft is gone, a saved one is
+  /// again what it was.
+  void discardDraft() {
+    final (id, original) = (_resumedDraftId, _original);
+    if (_autosaved && id != null) original == null ? _forgetSaved(id) : _keepSaved(original);
+    _close();
     notifyListeners();
     unawaited(_sweepPhotoFiles());
   }
 
-  /// Leaves the form without saving.
-  void discardDraft() {
-    _draft = null;
-    _resumedDraftId = null;
-    _publishKey = null;
-    notifyListeners();
-    unawaited(_sweepPhotoFiles());
-  }
+  /// Photos of the open draft that stayed on another phone.
+  int get photosElsewhere => _original?.photosElsewhere ?? 0;
+
+  /// Whether leaving now would lose or change something.
+  bool get hasChanges => _autosaved || _autosaveTimer != null;
 
   void deleteDraft(String id) {
     _forgetSaved(id);
@@ -432,6 +539,8 @@ class SellController extends ChangeNotifier {
   /// Starts the background upload of the current draft.
   /// [online] false keeps everything queued until the connection returns.
   void publish({required bool online, bool simulateFailure = false}) {
+    _autosaveTimer?.cancel();
+    _autosaveTimer = null;
     if (usesRealPhotos) {
       _publishReal(online: online);
       return;
@@ -450,6 +559,8 @@ class SellController extends ChangeNotifier {
   /// Re-opens a saved draft in the form with everything it contained.
   /// [title] is the draft title in the current language.
   void resumeDraft(SavedDraft saved, {String? title}) {
+    autosaveNow();
+    _close();
     final t = title ?? saved.title.en;
     final d = ListingDraft(
       categoryId: saved.categoryId,
@@ -463,6 +574,9 @@ class SellController extends ChangeNotifier {
       ..title = t == '—' ? '' : t
       ..description = saved.description
       ..price = saved.price
+      ..quantity = '${saved.quantity}'
+      ..variants = [...saved.variants]
+      ..wilayaId = saved.wilayaId
       ..condition = saved.condition
       ..openToOffers = saved.openToOffers
       // A draft with three photos or more already went through the duplicate check.
@@ -470,6 +584,7 @@ class SellController extends ChangeNotifier {
     d.fieldValues.addAll(saved.fieldValues);
     d.chipValues.addAll(saved.chipValues);
     _draft = d;
+    _original = saved;
     _resumedDraftId = saved.id;
     _publishKey = saved.publishKey;
     notifyListeners();
@@ -585,7 +700,7 @@ class SellController extends ChangeNotifier {
         subtitle: d.condition.label,
         price: price,
         condition: d.condition,
-        wilayaId: _wilayaId?.call() ?? 'alger',
+        wilayaId: d.wilayaId ?? _wilayaId?.call() ?? 'alger',
         distanceKm: 0,
         sellerId: UserRepository.meId,
         status: ListingStatus.active,
@@ -601,10 +716,16 @@ class SellController extends ChangeNotifier {
       _publishedNo = no;
       _publishUnseen = true;
       if (_resumedDraftId != null) _forgetSaved(_resumedDraftId!);
-      _resumedDraftId = null;
-      _publishKey = null;
+      _published();
     }
     notifyListeners();
+  }
+
+  /// The form stays readable for the last screen, but is no draft any more.
+  void _published() {
+    final d = _draft;
+    _close();
+    _draft = d;
   }
 
   /// The listing the backend receives for draft [d].
@@ -616,9 +737,12 @@ class SellController extends ChangeNotifier {
       price: d.priceValue,
       categoryId: d.categoryId,
       condition: d.condition,
-      wilayaId: _wilayaId?.call() ?? 'alger',
+      wilayaId: d.wilayaId ?? _wilayaId?.call() ?? 'alger',
       sellerId: UserRepository.meId,
       openToOffers: d.openToOffers,
+      quantity: d.quantityValue,
+      // Zero: the seller does not have that one.
+      variants: [for (final v in d.variants) if (v.quantity > 0) (choice: CategoryCatalog.choice(d.categoryId, v), quantity: v.quantity)],
       photoCount: usesRealPhotos ? d.photos.length : d.photos.length.clamp(1, SellFormConfig.maxPhotos),
       attributes: SellFormConfig.attributesOf(d),
       imageRefs: usesRealPhotos ? [for (final p in d.photos) p.remoteUrl!] : const [],
@@ -639,8 +763,7 @@ class SellController extends ChangeNotifier {
         _publishedId = listing.id;
         _publishedNo = listing.catalogueNo;
         if (_resumedDraftId != null) _forgetSaved(_resumedDraftId!);
-        _resumedDraftId = null;
-        _publishKey = null;
+        _published();
       case PublishFailure(:final code?) when !_repaired && _repair(d, code):
         _repaired = true;
         await _runRealUpload();
@@ -840,6 +963,7 @@ class SellController extends ChangeNotifier {
 
   @override
   void dispose() {
+    autosaveNow();
     _disposed = true;
     _cancelTimers();
     super.dispose();

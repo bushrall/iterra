@@ -9,7 +9,7 @@ from datetime import timedelta
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.clock import as_utc, utcnow
+from app.core.clock import as_utc, iso, utcnow
 from app.core.errors import ApiError, conflict, invalid, not_found
 from app.core.security import (
     hash_password,
@@ -20,8 +20,10 @@ from app.core.security import (
 )
 from app.models.social import BlockRecord
 from app.models.user import AuthSessionRecord, UserRecord
+from app.repositories.taste_repository import mark_outdated
 from app.repositories.user_repository import UserRepository
 from app.schemas.user import AuthResult, Me, ProfileUpdate, PublicProfile, PublicUser, RegisterRequest
+from app.services.appeal_rules import suspension
 from app.services.upload_registry import UploadRegistry
 
 SESSION_LIFETIME = timedelta(days=30)
@@ -31,16 +33,28 @@ MAX_FAILED_LOGINS = 8
 LOCK_TIME = timedelta(minutes=15)
 
 DELETED_NAME = "Deleted account"
+# Stored instead of a hash for an account that only signs in with Google. It
+# is not a hash, so no password ever matches it.
+NO_PASSWORD = "none"
 
 
 class UserService:
-    def __init__(self, db: Session, *, image_url_prefix: str | None = None) -> None:
+    def __init__(
+        self,
+        db: Session,
+        *,
+        image_url_prefix: str | None = None,
+        moderator_emails: Iterable[str] = (),
+        owner_email: str | None = None,
+    ) -> None:
         self._db = db
+        self._moderators = frozenset(moderator_emails)
+        self._owner = owner_email
         self._users = UserRepository(db)
         self._uploads = UploadRegistry(db, image_url_prefix)
 
     # ---- Registration and login ----
-    def register(self, data: RegisterRequest) -> AuthResult:
+    def register(self, data: RegisterRequest, *, must_verify: bool = False) -> AuthResult:
         if self._users.by_email(data.email) is not None:
             raise conflict("email_taken", "An account already uses this email.")
         if data.username and self._users.username_taken(data.username):
@@ -52,18 +66,45 @@ class UserService:
             password_hash=hash_password(data.password),
             wilaya_id=data.wilaya_id,
             language=data.language,
+            must_verify_email=must_verify,
         )
+        return self.open_session(self._insert(user))
+
+    def register_with_google(self, *, email: str, name: str, sub: str, wilaya_id: str, language: str) -> AuthResult:
+        """A new account without a password, its address verified by Google."""
+        name = " ".join(name.split())[:60].strip()
+        if len(name) < 2:
+            name = email.partition("@")[0][:60].ljust(2, ".")
+        user = UserRecord(
+            email=email,
+            username=self._free_username(name),
+            display_name=name,
+            password_hash=NO_PASSWORD,
+            wilaya_id=wilaya_id,
+            language=language,
+            google_sub=sub,
+            email_verified_at=utcnow(),
+        )
+        return self.open_session(self._insert(user))
+
+    def _insert(self, user: UserRecord) -> UserRecord:
+        email = user.email or ""
         self._db.add(user)
         try:
             self._db.flush()
         except IntegrityError:
             # Someone took the email or username since the checks above.
             self._db.rollback()
-            taken = "email_taken" if self._users.by_email(data.email) else "username_taken"
+            taken = "email_taken" if self._users.by_email(email) else "username_taken"
             raise conflict(taken, "This email or username was just taken.") from None
-        return self._open_session(user)
+        return user
 
     def login(self, email: str, password: str) -> AuthResult:
+        return self.open_session(self.check_password(email, password))
+
+    def check_password(self, email: str, password: str) -> UserRecord:
+        """The account with this email and password. Wrong passwords are
+        counted, whichever way in is used (the caller commits)."""
         wrong = ApiError(401, "invalid_credentials", "Wrong email or password.")
         user = self._users.by_email(email.strip().lower())
         if user is None:
@@ -72,18 +113,22 @@ class UserService:
         if user.locked_until is not None and as_utc(user.locked_until) > utcnow():
             raise ApiError(429, "too_many_attempts", "Too many attempts. Try again later.")
         if not verify_password(password, user.password_hash):
-            user = self._users.lock(user.id)
-            user.failed_logins += 1
-            if user.failed_logins >= MAX_FAILED_LOGINS:
-                user.failed_logins = 0
-                user.locked_until = utcnow() + LOCK_TIME
-            self._db.commit()
+            self._count_failure(user.id)
             raise wrong
         user.failed_logins = 0
         user.locked_until = None
-        return self._open_session(user)
+        return user
 
-    def _open_session(self, user: UserRecord) -> AuthResult:
+    def open_session(self, user: UserRecord) -> AuthResult:
+        """Signs the person in, unless the account is suspended. Only called
+        once they proved who they are, so the answer tells strangers nothing."""
+        if user.is_suspended():
+            self._db.commit()
+            until = iso(as_utc(user.suspended_until)) if user.suspended_until else None
+            # Why, so that the person can be told and can appeal.
+            raise ApiError(
+                403, "account_suspended", "This account is suspended.", extra={"until": until, **suspension(self._db, user.id)}
+            )
         token = new_session_token()
         session = AuthSessionRecord(
             user_id=user.id, token_hash=hash_token(token), expires_at=utcnow() + SESSION_LIFETIME
@@ -98,7 +143,7 @@ class UserService:
             return None
         session, user = found
         now = utcnow()
-        if as_utc(session.expires_at) <= now:
+        if as_utc(session.expires_at) <= now or user.is_suspended():
             self._db.delete(session)
             self._db.commit()
             return None
@@ -112,15 +157,28 @@ class UserService:
         self._db.delete(session)  # its device tokens go with it
         self._db.commit()
 
-    def change_password(self, user: UserRecord, session: AuthSessionRecord, current: str, new: str) -> None:
-        self.require_password(user, current)
+    def set_password(self, user: UserRecord, new: str, *, keep_session: int | None) -> None:
+        """Changes the password and signs every other phone out."""
         user.password_hash = hash_password(new)
-        self._users.delete_sessions(user.id, keep=session.id)
+        user.failed_logins = 0
+        user.locked_until = None
+        self._users.delete_sessions(user.id, keep=keep_session)
         self._db.commit()
 
     def require_password(self, user: UserRecord, password: str) -> None:
+        if user.locked_until is not None and as_utc(user.locked_until) > utcnow():
+            raise ApiError(429, "too_many_attempts", "Too many attempts. Try again later.")
         if not verify_password(password, user.password_hash):
+            self._count_failure(user.id)
             raise ApiError(403, "wrong_password", "The password is wrong.")
+
+    def _count_failure(self, user_id: int) -> None:
+        user = self._users.lock(user_id)
+        user.failed_logins += 1
+        if user.failed_logins >= MAX_FAILED_LOGINS:
+            user.failed_logins = 0
+            user.locked_until = utcnow() + LOCK_TIME
+        self._db.commit()
 
     def anonymise(self, user: UserRecord) -> None:
         """Erases the personal data and signs every phone out (the caller
@@ -132,8 +190,11 @@ class UserService:
         user.username = f"deleted.{user.id}"
         user.display_name = DELETED_NAME
         user.password_hash = "deleted"
+        user.google_sub = None
+        user.email_verified_at = None
         user.bio = ""
         user.avatar_url = None
+        user.interests = None
         user.deleted_at = utcnow()
         self._users.delete_sessions(user.id)
 
@@ -152,6 +213,8 @@ class UserService:
     # ---- Profiles ----
     def update_profile(self, user: UserRecord, data: ProfileUpdate) -> Me:
         changes = data.model_dump(exclude_unset=True, exclude_none=True)
+        if "interests" in changes or "wilaya_id" in changes:
+            mark_outdated(self._db, user.id)
         username = changes.get("username")
         if username and username != user.username and self._users.username_taken(username):
             raise conflict("username_taken", "This username is already taken.")
@@ -182,9 +245,9 @@ class UserService:
         handovers = self._users.handover_counts(ids)
         return {u.id: PublicUser(**_public(u, ratings.get(u.id, {}), handovers.get(u.id, 0))) for u in users}
 
-    def profile(self, user_id: int) -> PublicProfile:
+    def profile(self, user_id: int, viewer_id: int | None = None) -> PublicProfile:
         user = self._users.by_id(user_id)
-        if user is None:
+        if user is None or not self.can_see(viewer_id, user_id):
             raise not_found("User")
         return PublicProfile(**self._profile_fields(user))
 
@@ -196,7 +259,26 @@ class UserService:
             contact_policy=user.contact_policy,
             muted_channels=user.muted_channels,
             quiet_hours=user.quiet_hours,
+            email_verified=user.email_verified_at is not None,
+            must_verify_email=user.must_verify_email and user.email_verified_at is None,
+            has_password=user.password_hash != NO_PASSWORD,
+            google_linked=user.google_sub is not None,
+            restricted_until=user.restricted_until if user.is_restricted() else None,
+            is_moderator=self.is_moderator(user),
+            role=self.role(user),
+            interests=user.interests,
         )
+
+    def role(self, user: UserRecord) -> str:
+        """Comes from the server's protected settings only: no route can change
+        it, whatever a request contains."""
+        if not self.is_moderator(user):
+            return "user"
+        return "owner" if user.email == self._owner else "moderator"
+
+    def is_moderator(self, user: UserRecord) -> bool:
+        """The address must be verified: anybody can register with any address."""
+        return user.email in self._moderators and user.email_verified_at is not None
 
     def _profile_fields(self, user: UserRecord) -> dict:
         counts = self._users.rating_counts([user.id]).get(user.id, {})
@@ -205,22 +287,22 @@ class UserService:
             **_public(user, counts, handovers),
             "rating_counts": {n: counts.get(n, 0) for n in range(1, 6)},
             "active_listing_count": self._users.listing_count(user.id, ("active", "reserved")),
-            "sold_count": self._users.listing_count(user.id, ("sold",)),
+            "sold_count": self._users.units_sold(user.id),
         }
 
-    # ---- Blocks ----
-    def block(self, user: UserRecord, other_id: int) -> None:
-        if other_id == user.id:
-            raise invalid("cannot_block_yourself", "You cannot block yourself.")
-        if self._users.by_id(other_id, include_deleted=True) is None:
-            raise not_found("User")
-        if self._db.get(BlockRecord, (user.id, other_id)) is None:
-            self._db.add(BlockRecord(blocker_id=user.id, blocked_id=other_id))
-            try:
-                self._db.commit()
-            except IntegrityError:
-                self._db.rollback()  # already blocked by a parallel request
+    # ---- Who may see whom ----
+    def hidden_from(self, viewer_id: int | None) -> set[int]:
+        return self._users.hidden_from(viewer_id) if viewer_id is not None else set()
 
+    def can_see(self, viewer_id: int | None, user_id: int) -> bool:
+        """False for a closed or suspended account, or while one of the two
+        blocks the other."""
+        user = self._users.by_id(user_id)
+        if user is None or (user.is_suspended() and user_id != viewer_id):
+            return False
+        return viewer_id is None or viewer_id == user_id or not self._users.is_blocked_between(viewer_id, user_id)
+
+    # ---- Blocks (blocking itself ends deals: see AccountService) ----
     def unblock(self, user: UserRecord, other_id: int) -> None:
         row = self._db.get(BlockRecord, (user.id, other_id))
         if row is not None:

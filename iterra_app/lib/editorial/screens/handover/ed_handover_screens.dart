@@ -12,6 +12,7 @@ import '../../../core/utils/app_clock.dart';
 import '../../../core/utils/bidi_text.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../data/models/user_profile.dart';
+import '../../../data/models/variant.dart';
 import '../../../data/repositories/listing_repository.dart';
 import '../../../data/repositories/user_repository.dart';
 import '../../../features/handover/presentation/controllers/handover_controller.dart';
@@ -32,6 +33,7 @@ import '../../widgets/ed_buttons.dart';
 import '../../widgets/ed_layout.dart';
 import '../../widgets/ed_page.dart';
 import '../../widgets/ed_photo.dart';
+import '../../widgets/ed_stock.dart';
 import '../../widgets/ed_text.dart';
 import '../../../app/app_mode.dart';
 
@@ -91,6 +93,8 @@ class _HandoverPageState extends State<_HandoverPage> {
     final ed = context.ed;
     final p = handoverParties(context);
     final price = context.select<HandoverController, int>((h) => h.price);
+    final quantity = context.select<HandoverController, int>((h) => h.quantity);
+    final variant = context.select<HandoverController, VariantChoice?>((h) => h.variant);
     final recordNo = context.select<HandoverController, int>((h) => h.recordNo);
     return EdScaffold(
       slivers: [
@@ -104,7 +108,7 @@ class _HandoverPageState extends State<_HandoverPage> {
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(EdSpace.gutter, EdSpace.md, EdSpace.gutter, 0),
-            child: _ItemStrip(listingTitle: context.loc(p.listing.title), price: price, other: p.other, photo: EdPhoto(listing: p.listing, radius: 12, showStatus: false)),
+            child: _ItemStrip(listingTitle: edUnitsOf(context, context.loc(p.listing.title), quantity, variant), price: price, other: p.other, photo: EdPhoto(listing: p.listing, radius: 12, showStatus: false)),
           ),
         ),
         if (showPath) const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.fromLTRB(EdSpace.gutter, 18, EdSpace.gutter, 0), child: StatusPath(stage: 2))),

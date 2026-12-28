@@ -146,6 +146,7 @@ class _HomeFeed extends StatelessWidget {
       const SizedBox(height: AppSpacing.lg),
       ChipScroller(children: [
         AppChip(label: s.all, selected: true, onTap: () => _openCategory(context, null)),
+        AppChip(label: s.edAllCategories, icon: AppIcons.grid, onTap: () => context.push(Routes.categories)),
         for (final c in cats.take(5)) AppChip(label: context.loc(c.label), icon: c.icon, onTap: () => _openCategory(context, c.id)),
         AppChip(label: s.moreCount(cats.length - 5), onTap: () => context.push(Routes.categories)),
       ]),

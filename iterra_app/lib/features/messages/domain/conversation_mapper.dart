@@ -22,6 +22,7 @@ class ConversationMapper {
     if (dto.blockedByMe) return DealState.blocked;
     if (dto.completedHandoverId != null || dto.listing.status.name == 'sold') return DealState.completed;
     if (dto.activeReservation != null) return DealState.reserved;
+    if (dto.pendingReservation != null) return DealState.requested;
     final last = dto.offers.isEmpty ? null : dto.offers.reduce((a, b) => a.id > b.id ? a : b);
     return switch (last?.status) {
       'pending' => last!.counterToId == null ? DealState.offer : DealState.countered,
@@ -35,6 +36,7 @@ class ConversationMapper {
     if (dto.blockedByMe) return ChatTexts.blocked;
     final m = dto.lastMessage;
     if (m == null) return ChatTexts.newConversation;
+    if (m.deletedAt != null) return ChatTexts.messageDeleted;
     return switch (m.kind) {
       'text' => LocalizedText.all(m.body),
       'photo' => ChatTexts.photoSent,
@@ -43,10 +45,23 @@ class ConversationMapper {
               .withSuffix(' · ${Formatters.amount(o.amount)}'),
           null => ChatTexts.theirOffer,
         },
-      'reservation' => ChatTexts.reserved,
+      // The seller's answer, when there is one, is the message after it.
+      'reservation' => switch (dto.reservations.where((r) => r.id == m.reservationId).firstOrNull) {
+          final r? when r.quantity > 1 || r.variant != null => _requested(r),
+          _ => ChatTexts.reservationRequested,
+        },
       'meeting' => ChatTexts.meetingSuggested,
       _ => ChatTexts.event(m.event ?? '', mine: _mine(m), name: _otherName) ?? ChatTexts.newConversation,
     };
+  }
+
+  /// "Reservation requested · M · Black · 2".
+  static LocalizedText _requested(ReservationDto r) {
+    final v = r.variant?.label;
+    final count = r.quantity > 1 ? ' · ${r.quantity}' : '';
+    const t = ChatTexts.reservationRequested;
+    String line(String text, String? variant) => variant == null ? '$text$count' : '$text · $variant$count';
+    return LocalizedText(line(t.en, v?.en), line(t.fr, v?.fr), line(t.ar, v?.ar));
   }
 
   /// "14:05" today, "21.12" before.
@@ -93,12 +108,24 @@ class ConversationMapper {
   ChatMessage? _entry(MessageDto m, String time) {
     final incoming = !_mine(m);
     final delivery = m.id <= dto.otherReadId ? Delivery.read : Delivery.sent;
+    if (m.deletedAt != null) return DeletedMessage(incoming: incoming, time: time, serverId: m.id);
     switch (m.kind) {
       case 'text':
-        return TextMessage(incoming: incoming, text: LocalizedText.all(m.body), time: time, delivery: delivery);
+        return TextMessage(
+          incoming: incoming,
+          text: LocalizedText.all(m.body),
+          time: time,
+          delivery: delivery,
+          serverId: m.id,
+          edited: m.editedAt != null,
+          editableUntil: m.editableUntil?.toLocal(),
+          deletableUntil: m.deletableUntil?.toLocal(),
+        );
       case 'photo':
         final url = m.imageUrl;
-        return url == null || !url.startsWith('https://') ? null : PhotoMessage(incoming: incoming, time: time, url: url, delivery: delivery);
+        if (url == null || !url.startsWith('https://')) return null;
+        return PhotoMessage(
+            incoming: incoming, time: time, url: url, delivery: delivery, serverId: m.id, deletableUntil: m.deletableUntil?.toLocal());
       case 'offer':
         final o = _offer(m.offerId);
         if (o == null) return null;
@@ -122,8 +149,7 @@ class ConversationMapper {
       case 'reservation':
         final r = dto.reservations.where((r) => r.id == m.reservationId).firstOrNull;
         if (r == null) return null;
-        return ReservationMessage(
-            until: r.expiresAt.toLocal(), cancelled: r.status == 'cancelled' || r.status == 'expired', expired: r.status == 'expired');
+        return ReservationMessage(until: r.expiresAt.toLocal(), status: r.state, serverId: r.id, quantity: r.quantity, price: r.price, variant: r.variant);
       case 'meeting':
         final p = dto.meetings.where((p) => p.id == m.meetingId).firstOrNull;
         if (p == null) return null;

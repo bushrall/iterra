@@ -152,7 +152,7 @@ void main() {
         ..setDescription('Like new, with case')
         ..setPrice('42000')
         ..setField('model', 'Pixel 7')
-        ..setChip('storage', 2)
+        ..setField('storage', '256 GB')
         ..setCondition(ItemCondition.likeNew)
         ..saveDraft();
       expect(sell.draft, isNull);
@@ -162,7 +162,7 @@ void main() {
       expect(d.description, 'Like new, with case');
       expect(d.price, '42000');
       expect(d.fieldValues['model'], 'Pixel 7');
-      expect(d.chipValues['storage'], 2);
+      expect(d.fieldValues['storage'], '256 GB');
       expect(d.condition, ItemCondition.likeNew);
       sell.dispose();
     });
@@ -175,7 +175,7 @@ void main() {
           ..setTitle('Linen shirt')
           ..setPrice('2500')
           ..setField('brand', 'Zara')
-          ..setChip('size', 3)
+          ..setField('size', 'L')
           ..publish(online: true);
         async.elapse(const Duration(seconds: 30));
         final l = listings.byId(sell.publishedListingId!);

@@ -12,7 +12,9 @@ abstract final class ChatTexts {
   static const youDeclined = LocalizedText('You declined the offer', 'Tu as refusé l’offre', 'لقد رفضت العرض');
   static const youWithdrew = LocalizedText('You withdrew your offer', 'Tu as retiré ton offre', 'لقد سحبت عرضك');
   static const reservationRequested =
-      LocalizedText('Reservation requested · 24 h', 'Réservation demandée · 24 h', 'طُلب الحجز · 24 ساعة');
+      LocalizedText('Reservation requested', 'Réservation demandée', 'طُلب الحجز');
+  static const messageDeleted =
+      LocalizedText('This message was deleted', 'Ce message a été supprimé', 'حُذفت هذه الرسالة');
   static const reserved = LocalizedText('Reserved for 24 h', 'Réservé pour 24 h', 'محجوز لمدة 24 ساعة');
   static const meetingAgreed = LocalizedText('Meeting agreed', 'Rendez-vous convenu', 'تم الاتفاق على الموعد');
   static const meetingSuggested = LocalizedText('Meeting suggested', 'Lieu proposé', 'تم اقتراح موعد');
@@ -36,6 +38,21 @@ abstract final class ChatTexts {
         'offer_declined' => mine ? youDeclined : LocalizedText('$name declined the offer', '$name a refusé l’offre', 'رفض $name العرض'),
         'offer_withdrawn' => mine ? youWithdrew : LocalizedText('$name withdrew the offer', '$name a retiré son offre', 'سحب $name العرض'),
         'offer_expired' => const LocalizedText('The offer expired', 'L’offre a expiré', 'انتهت مدة العرض'),
+        'reservation_confirmed' => mine
+            ? const LocalizedText('You confirmed the reservation', 'Tu as confirmé la réservation', 'لقد أكدت الحجز')
+            : LocalizedText('$name confirmed the reservation', '$name a confirmé la réservation', 'أكد $name الحجز'),
+        'reservation_rejected' => mine
+            ? const LocalizedText('You declined the request', 'Tu as refusé la demande', 'لقد رفضت الطلب')
+            : LocalizedText('$name declined the request', '$name a refusé la demande', 'رفض $name الطلب'),
+        'reservation_unavailable' =>
+          const LocalizedText('The item was reserved for someone else', 'L’objet a été réservé à quelqu’un d’autre', 'حُجز الغرض لشخص آخر'),
+        'reservation_not_enough' =>
+          const LocalizedText('Fewer units are left than requested', 'Il reste moins d’exemplaires que demandé', 'بقي أقل من الكمية المطلوبة'),
+        'reservation_request_cancelled' => mine
+            ? const LocalizedText('You withdrew your request', 'Tu as retiré ta demande', 'لقد سحبت طلبك')
+            : LocalizedText('$name withdrew the request', '$name a retiré sa demande', 'سحب $name الطلب'),
+        'reservation_request_expired' =>
+          const LocalizedText('The request got no answer in time', 'La demande est restée sans réponse', 'لم يُرد على الطلب في الوقت المحدد'),
         'reservation_cancelled' => mine
             ? const LocalizedText('You cancelled the reservation', 'Tu as annulé la réservation', 'لقد ألغيت الحجز')
             : LocalizedText('$name cancelled the reservation', '$name a annulé la réservation', 'ألغى $name الحجز'),
@@ -45,7 +62,7 @@ abstract final class ChatTexts {
             ? const LocalizedText('You declined the meeting', 'Tu as refusé le rendez-vous', 'لقد رفضت الموعد')
             : LocalizedText('$name declined the meeting', '$name a refusé le rendez-vous', 'رفض $name الموعد'),
         'handover_completed' => handoverConfirmed,
-        'listing_sold' => const LocalizedText('The item was sold to someone else', 'L’objet a été vendu à quelqu’un d’autre', 'بيع الغرض لشخص آخر'),
+        'listing_sold' => const LocalizedText('The item is sold out', 'L’objet est épuisé', 'نفدت الكمية'),
         'listing_removed' => const LocalizedText('The seller removed the listing', 'L’annonce a été retirée', 'أزال البائع الإعلان'),
         _ => null,
       };

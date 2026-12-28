@@ -53,10 +53,10 @@ class DefaultFirebaseOptions {
   }
 
   static const FirebaseOptions android = FirebaseOptions(
-    apiKey: 'AIzaSyD93mVEwRz10nHubzeYhdmOc9iOzqtqRk8',
-    appId: '1:785450178190:android:4b33a9719e472a6acfdbdf',
-    messagingSenderId: '785450178190',
-    projectId: 'iterra-9944f',
-    storageBucket: 'iterra-9944f.firebasestorage.app',
+    apiKey: 'AIzaSyDHuFfghZRFBqlIrW4IUc8GaItSz248h-o',
+    appId: '1:910680610436:android:194fbda5841ede917594d1',
+    messagingSenderId: '910680610436',
+    projectId: 'iterra-app-779e4',
+    storageBucket: 'iterra-app-779e4.firebasestorage.app',
   );
 }

@@ -6,6 +6,7 @@ import '../../../app/theme/theme_context.dart';
 import '../../../core/icons/app_icons.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../data/models/listing.dart';
+import '../../../data/models/reservation.dart';
 
 enum StatusKind {
   active,
@@ -24,7 +25,20 @@ enum StatusKind {
   retry,
   retrying,
   agreed,
-  cancelled;
+  cancelled,
+  requested,
+  confirmed,
+  rejected,
+  completed;
+
+  static StatusKind ofReservation(ReservationStatus status) => switch (status) {
+        ReservationStatus.pending => StatusKind.pending,
+        ReservationStatus.confirmed => StatusKind.confirmed,
+        ReservationStatus.rejected => StatusKind.rejected,
+        ReservationStatus.cancelled => StatusKind.cancelled,
+        ReservationStatus.completed => StatusKind.completed,
+        ReservationStatus.expired => StatusKind.expired,
+      };
 
   /// The label for a listing's status (Active, Reserved, Sold).
   static StatusKind ofListing(ListingStatus status) => switch (status) {
@@ -65,6 +79,10 @@ class StatusLabel extends StatelessWidget {
       StatusKind.retrying => (s.statusRetrying, LabelTone.outline, null),
       StatusKind.agreed => (s.statusAgreed, LabelTone.success, null),
       StatusKind.cancelled => (s.statusCancelled, LabelTone.muted, null),
+      StatusKind.requested => (s.statusRequested, LabelTone.reserved, null),
+      StatusKind.confirmed => (s.statusConfirmed, LabelTone.success, null),
+      StatusKind.rejected => (s.statusRejected, LabelTone.error, null),
+      StatusKind.completed => (s.statusCompleted, LabelTone.muted, null),
     };
     return TagLabel(text: text, tone: tone, icon: icon);
   }

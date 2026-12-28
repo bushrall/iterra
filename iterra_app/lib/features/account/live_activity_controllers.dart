@@ -138,6 +138,8 @@ class LiveTransactionsController extends ChangeNotifier with _Alive implements T
       sold: sold,
       date: Formatters.date(h.completedAt.toLocal()),
       amount: h.price,
+      quantity: h.quantity,
+      variant: h.variant,
       counterpartId: _ids.of(sold ? h.buyer.id : h.seller.id),
       rated: h.reviewedByMe,
     );
@@ -150,7 +152,8 @@ class LiveTransactionsController extends ChangeNotifier with _Alive implements T
   @override
   int get count => _activity.transactions.length;
   @override
-  TransactionRecord? latestFor(String listingId) => _activity.transactions.where((t) => t.listingId == listingId).firstOrNull;
+  TransactionRecord? latestFor(String listingId, {String? withPerson}) =>
+      _activity.transactions.where((t) => t.listingId == listingId && (withPerson == null || t.counterpartId == withPerson)).firstOrNull;
   @override
   void add(TransactionRecord r) => throw UnsupportedError('The backend records transactions');
   @override
@@ -204,9 +207,6 @@ class LiveReviewController extends ReviewController {
 class LiveReportsController extends ChangeNotifier with _Alive implements ReportsController {
   LiveReportsController(this._api, this._ids, this._failures);
 
-  /// Names of the report sheet's reasons on the backend, in its order.
-  static const reasons = ['not_as_described', 'scam', 'prohibited_item', 'offensive', 'duplicate', 'other'];
-
   final IterraApi _api;
   final AccountIds _ids;
   final ActionFailures _failures;
@@ -227,15 +227,16 @@ class LiveReportsController extends ChangeNotifier with _Alive implements Report
   }
 
   ReportRecord _record(ReportDto r) {
-    final reason = reasons.indexOf(r.reason);
     return ReportRecord(
       id: 'RPT-${r.id.toString().padLeft(4, '0')}',
-      reasonIndex: reason < 0 ? reasons.length - 1 : reason,
+      reason: r.reason,
       target: ReportTarget.values.asNameMap()[r.target] ?? ReportTarget.listing,
       at: r.createdAt.toLocal(),
       listingId: r.listingId == null ? null : ListingDto.appId(r.listingId!),
       userId: r.userId == null ? null : _ids.of(r.userId!),
       details: r.details,
+      status: r.status,
+      alreadyReported: r.alreadyReported,
     );
   }
 
@@ -245,17 +246,27 @@ class LiveReportsController extends ChangeNotifier with _Alive implements Report
   ReportRecord? get latest => _items.firstOrNull;
 
   @override
-  Future<ReportRecord?> submit({required int reasonIndex, required ReportTarget target, String? listingId, String? userId, String details = ''}) async {
+  Future<ReportRecord?> submit({
+    required String reason,
+    required ReportTarget target,
+    String? listingId,
+    String? userId,
+    String? conversationId,
+    String details = '',
+  }) async {
     final sent = await _failures.guard(() => _api.report(
           target: target.name,
-          reason: reasons[reasonIndex],
+          reason: reason,
           listingId: listingId == null ? null : ListingDto.serverId(listingId),
           userId: userId == null ? null : _ids.numberOf(userId),
+          conversationId: conversationId == null ? null : int.tryParse(conversationId.replaceFirst('c', '')),
           details: details.trim(),
         ));
     if (sent == null) return null;
     final record = _record(sent);
-    _items.insert(0, record);
+    _items
+      ..removeWhere((r) => r.id == record.id)
+      ..insert(0, record);
     changed();
     return record;
   }

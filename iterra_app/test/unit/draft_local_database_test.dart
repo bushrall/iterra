@@ -51,6 +51,7 @@ void main() {
     uploadFailed: false,
     description: 'Like new, with case',
     price: '42000',
+    quantity: 3,
     condition: ItemCondition.likeNew,
     openToOffers: false,
     fieldValues: {'model': 'Pixel 7', 'notes': 'Écran intact, بدون خدوش'},
@@ -65,6 +66,7 @@ void main() {
     expect(actual.uploadFailed, expected.uploadFailed);
     expect(actual.description, expected.description);
     expect(actual.price, expected.price);
+    expect(actual.quantity, expected.quantity);
     expect(actual.condition, expected.condition);
     expect(actual.openToOffers, expected.openToOffers);
     expect(actual.fieldValues, expected.fieldValues);
@@ -80,7 +82,8 @@ void main() {
       final columns = [for (final r in await db.rawQuery('PRAGMA table_info(drafts)')) r['name']];
       expect(columns, [
         'id', 'title_en', 'title_fr', 'title_ar', 'category_id', 'photo_count', 'upload_failed', 'description', //
-        'price', 'item_condition', 'open_to_offers', 'field_values', 'chip_values', 'created_at', 'updated_at',
+        'price', 'item_condition', 'open_to_offers', 'field_values', 'chip_values', 'created_at', 'updated_at', 'quantity',
+        'wilaya_id', 'variants', 'owner', 'synced_at',
       ]);
     });
 
@@ -188,7 +191,7 @@ void main() {
         ..setDescription('Like new')
         ..setPrice('42 000')
         ..setField('model', 'Pixel 7')
-        ..setChip('storage', 2)
+        ..setField('storage', '256 GB')
         ..setCondition(ItemCondition.likeNew)
         ..toggleOffers()
         ..saveDraft();
@@ -206,7 +209,7 @@ void main() {
       second.resumeDraft(saved);
       expect(second.draft!.price, '42000');
       expect(second.draft!.fieldValues['model'], 'Pixel 7');
-      expect(second.draft!.chipValues['storage'], 2);
+      expect(second.draft!.fieldValues['storage'], '256 GB');
       expect(second.draft!.condition, ItemCondition.likeNew);
       expect(second.draft!.openToOffers, isFalse);
 

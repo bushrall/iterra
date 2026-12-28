@@ -9,6 +9,7 @@ import '../../../../core/icons/app_icons.dart';
 import '../../../../core/l10n/app_strings.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../data/models/listing.dart';
+import '../../../../data/reference/category_catalog.dart';
 import '../../../../data/repositories/reference_repository.dart';
 import '../../../../shared/widgets/buttons/app_button.dart';
 import '../../../../shared/widgets/buttons/app_icon_button.dart';
@@ -44,6 +45,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
     final f = context.read<ListingSearchController>().filters;
     final parts = <String>[
       if (f.categoryId != null) s.of(context.read<ReferenceRepository>().category(f.categoryId!).label),
+      for (final (label, _) in f.detailLabels(s, context.read<ListingSearchController>())) label,
       if (f.hasPriceFilter) '${Formatters.amount(f.minPrice)}–${Formatters.amount(f.maxPrice)}',
       for (final c in f.conditions) s.of(c.label),
       for (final w in f.wilayas) s.of(context.read<ReferenceRepository>().wilaya(w).name),
@@ -60,9 +62,10 @@ class _ResultsScreenState extends State<ResultsScreen> {
     final ref = context.read<ReferenceRepository>();
     final f = search.filters;
     final results = search.results;
-    final label = f.query.isNotEmpty ? f.query : f.categoryId != null ? context.loc(ref.category(f.categoryId!).label) : s.allObjects;
+    final label = f.query.isNotEmpty ? f.query : f.sectionLabel(s) ?? (f.categoryId != null ? context.loc(ref.category(f.categoryId!).label) : s.allObjects);
     final active = <(String, VoidCallback)>[
       if (f.categoryId != null) (context.loc(ref.category(f.categoryId!).label), search.clearCategory),
+      ...f.detailLabels(s, search),
       if (f.hasPriceFilter) ('${Formatters.amount(f.minPrice)}–${Formatters.amount(f.maxPrice)}', search.clearPrice),
       for (final c in f.conditions) (context.loc(c.label), () => search.removeCondition(c)),
       for (final w in f.wilayas) (context.loc(ref.wilaya(w).name), () => search.removeWilaya(w)),
@@ -81,6 +84,12 @@ class _ResultsScreenState extends State<ResultsScreen> {
           ],
         ),
         const SliverToBoxAdapter(child: OfflineStrip()),
+        if (f.categoryId != null && f.subcategoryId == null)
+          SliverToBoxAdapter(
+            child: ChipScroller(children: [
+              for (final x in CategoryCatalog.of(f.categoryId!).subcategories) AppChip(label: context.loc(x.label), onTap: () => search.setSubcategory(x.id)),
+            ]),
+          ),
         SliverToBoxAdapter(
           child: ChipScroller(children: [
             for (final (text, remove) in active) AppChip(label: text, selected: true, removable: true, onTap: remove),

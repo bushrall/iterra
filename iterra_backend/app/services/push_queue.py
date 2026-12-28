@@ -89,10 +89,13 @@ class PushQueue:
             value = getattr(row, name)
             if value is not None:
                 data[name] = str(value)
+        # Two pushes with the same tag replace each other on the phone: a retry
+        # is never shown twice, and a conversation keeps one line.
+        tag = f"chat-{row.conversation_id}" if row.kind == "message" else f"news-{row.id}"
         assert self._sender is not None
         results = []
         for device in tokens:
-            result = self._sender.send(device.token, title=title, body=body, data=data)
+            result = self._sender.send(device.token, title=title, body=body, data=data, tag=tag)
             if result is PushResult.UNREGISTERED:
                 self._db.delete(device)
             results.append(result)

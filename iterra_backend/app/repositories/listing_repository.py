@@ -3,13 +3,16 @@
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.listing import ListingRecord
 from app.models.publish_key import PublishKeyRecord
 from app.models.social import FavouriteRecord
+from app.models.stock import StockMovementRecord
+from app.models.variant import VariantRecord
+from app.repositories.user_repository import blocked_with, suspended_ids
 
 
 class DuplicatePublishKey(Exception):
@@ -26,8 +29,12 @@ class ListingFilter:
     conditions: tuple[str, ...] = ()
     min_price: int | None = None
     max_price: int | None = None
+    section: str | None = None
     sort: str = "newest"
     statuses: tuple[str, ...] = field(default=("active", "reserved"))
+    # Who is looking: people blocked in either direction see nothing of each
+    # other. None: somebody who is not signed in.
+    viewer_id: int | None = None
 
 
 _ORDER = {
@@ -42,10 +49,13 @@ class ListingRepository:
         self.db = db
 
     @staticmethod
-    def _apply(query: Select, f: ListingFilter) -> Select:
+    def apply(query: Select, f: ListingFilter) -> Select:
         # Listings without an owner date from before accounts existed: nobody
         # could answer a buyer, so they are kept but not offered.
         query = query.where(ListingRecord.owner_id.is_not(None), ListingRecord.status.in_(f.statuses))
+        query = query.where(ListingRecord.owner_id.not_in(suspended_ids()))
+        if f.viewer_id is not None:
+            query = query.where(ListingRecord.owner_id.not_in(blocked_with(f.viewer_id)))
         for word in f.text.split()[:8]:
             query = query.where(
                 or_(
@@ -55,6 +65,8 @@ class ListingRepository:
             )
         if f.category_ids:
             query = query.where(ListingRecord.category_id.in_(f.category_ids))
+        if f.section is not None:
+            query = query.where(ListingRecord.section == f.section)
         if f.wilaya_ids:
             query = query.where(ListingRecord.wilaya_id.in_(f.wilaya_ids))
         if f.conditions:
@@ -66,11 +78,11 @@ class ListingRepository:
         return query
 
     def search(self, f: ListingFilter, *, limit: int, offset: int) -> list[ListingRecord]:
-        query = self._apply(select(ListingRecord), f).order_by(*_ORDER[f.sort]).limit(limit).offset(offset)
+        query = self.apply(select(ListingRecord), f).order_by(*_ORDER[f.sort]).limit(limit).offset(offset)
         return list(self.db.scalars(query))
 
     def count(self, f: ListingFilter) -> int:
-        return self.db.scalar(self._apply(select(func.count()).select_from(ListingRecord), f)) or 0
+        return self.db.scalar(self.apply(select(func.count()).select_from(ListingRecord), f)) or 0
 
     def by_id(self, listing_id: int) -> ListingRecord | None:
         return self.db.get(ListingRecord, listing_id)
@@ -101,14 +113,32 @@ class ListingRepository:
         query = select(ListingRecord).join(PublishKeyRecord, PublishKeyRecord.listing_id == ListingRecord.id)
         return self.db.scalar(query.where(PublishKeyRecord.key == key))
 
-    def add(self, record: ListingRecord, *, publish_key: str | None = None) -> ListingRecord:
-        """Inserts [record] (and its publish key, in the same transaction)
+    def add(
+        self, record: ListingRecord, *, variants: Iterable[VariantRecord] = (), publish_key: str | None = None
+    ) -> ListingRecord:
+        """Inserts [record] (with its variants and its publish key, in the same transaction)
         and commits. Rolls back and re-raises on failure; a key already
         used raises DuplicatePublishKey."""
         try:
             self.db.add(record)
+            self.db.flush()
+            variants = list(variants)
+            for variant in variants:
+                variant.listing_id = record.id
+            self.db.add_all(variants)
+            self.db.flush()
+            for variant_id, units in [(v.id, v.quantity) for v in variants if v.quantity] or [(None, record.quantity)]:
+                self.db.add(
+                    StockMovementRecord(
+                        listing_id=record.id,
+                        variant_id=variant_id,
+                        kind="published",
+                        units=units,
+                        available=units,
+                        actor_id=record.owner_id,
+                    )
+                )
             if publish_key is not None:
-                self.db.flush()
                 self.db.add(PublishKeyRecord(key=publish_key, listing_id=record.id))
             self.db.commit()
         except IntegrityError:
@@ -136,10 +166,25 @@ class ListingRepository:
             self.db.scalars(
                 select(ListingRecord)
                 .join(FavouriteRecord, FavouriteRecord.listing_id == ListingRecord.id)
-                .where(FavouriteRecord.user_id == user_id, ListingRecord.status != "removed")
+                .where(
+                    FavouriteRecord.user_id == user_id,
+                    ListingRecord.status != "removed",
+                    or_(
+                        ListingRecord.owner_id.is_(None),
+                        and_(
+                            ListingRecord.owner_id.not_in(blocked_with(user_id)),
+                            ListingRecord.owner_id.not_in(suspended_ids()),
+                        ),
+                    ),
+                )
                 .order_by(FavouriteRecord.created_at.desc(), ListingRecord.id.desc())
             )
         )
 
     def people_who_saved(self, listing_id: int) -> list[int]:
-        return list(self.db.scalars(select(FavouriteRecord.user_id).where(FavouriteRecord.listing_id == listing_id)))
+        """Everyone who saved it and may still see it."""
+        listing = self.by_id(listing_id)
+        query = select(FavouriteRecord.user_id).where(FavouriteRecord.listing_id == listing_id)
+        if listing is not None and listing.owner_id is not None:
+            query = query.where(FavouriteRecord.user_id.not_in(blocked_with(listing.owner_id)))
+        return list(self.db.scalars(query))

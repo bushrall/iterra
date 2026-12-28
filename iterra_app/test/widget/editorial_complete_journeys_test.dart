@@ -142,7 +142,7 @@ void main() {
     final r = reports.latest!;
     expect(r.id, 'RPT-2292');
     expect(r.listingId, 'l01');
-    expect(r.reasonIndex, 1);
+    expect(r.reason, 'prohibited');
     expect(r.details, 'Photos are from a catalogue');
     expect(find.byType(EdReportSentScreen), findsOneWidget);
     expect(find.textContaining('RPT-2292'), findsWidgets);

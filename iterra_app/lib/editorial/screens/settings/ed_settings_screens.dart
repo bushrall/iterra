@@ -7,11 +7,13 @@ import '../../../app/theme/app_typography.dart';
 import '../../../core/icons/app_icons.dart';
 import '../../../core/l10n/app_language.dart';
 import '../../../core/l10n/app_strings.dart';
+import '../../../core/notifications/phone_notifications.dart';
 import '../../../core/utils/data_export.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../data/repositories/listing_repository.dart';
 import '../../../data/repositories/user_repository.dart';
 import '../../../features/messages/presentation/controllers/conversations_controller.dart';
+import '../../../features/onboarding/presentation/controllers/live_session_controller.dart';
 import '../../../features/onboarding/presentation/controllers/session_controller.dart';
 import '../../../features/product/presentation/widgets/report_sheet.dart';
 import '../../../features/settings/presentation/controllers/app_settings_controller.dart';
@@ -26,8 +28,9 @@ import '../../design/ed_theme.dart';
 import '../../design/ed_tokens.dart';
 import '../../widgets/ed_buttons.dart';
 import '../../widgets/ed_page.dart';
+import '../../widgets/ed_phone_permission.dart';
 import '../../widgets/ed_text.dart';
-import '../../../app/live_backend.dart';
+import '../onboarding/ed_identity_screens.dart';
 import '../../../app/app_mode.dart';
 
 /// Settings in the editorial design: an oversized title, then plain rows
@@ -46,6 +49,27 @@ class EdSettingsScreen extends StatelessWidget {
     context.go(Routes.welcome);
   }
 
+  Future<void> _google(BuildContext context, {required bool linked}) async {
+    final s = context.stringsNow;
+    final session = context.read<SessionController>() as LiveSessionController;
+    if (linked) {
+      final sure = await showConfirmDialog(context, title: s.unlinkGoogleQ, message: s.unlinkGoogleBody, confirmLabel: s.unlink, cancelLabel: s.cancel);
+      if (!sure) return;
+    }
+    final ok = linked ? await session.unlinkGoogle() : await session.linkGoogle();
+    if (!context.mounted) return;
+    final error = session.lastError;
+    if (ok) AppToast.show(context, linked ? s.googleUnlinkedToast : s.googleLinkedToast, icon: AppIcons.check);
+    if (!ok && error != null) AppToast.show(context, s.apiError(error), icon: AppIcons.warn);
+  }
+
+  static String? _notifications(AppStrings s, PhonePermission permission) => switch (permission) {
+        PhonePermission.unknown => null,
+        PhonePermission.granted => s.permAllowed,
+        PhonePermission.notAsked => s.permNotAsked,
+        PhonePermission.denied => s.permRefused,
+      };
+
   @override
   Widget build(BuildContext context) {
     final s = context.strings;
@@ -57,6 +81,10 @@ class EdSettingsScreen extends StatelessWidget {
     final me = context.watch<UserRepository>().me;
     final live = context.isLive;
     final email = context.select<SessionController, String>((x) => x.email);
+    // The row is a convenience: the backend decides who may open the page.
+    final moderator = context.select<SessionController, bool>((x) => x is LiveSessionController && (x.me?.isModerator ?? false));
+    final (hasPassword, googleLinked, googleOffered) = context.select<SessionController, (bool, bool, bool)>(
+        (x) => x is LiveSessionController ? (x.me?.hasPassword ?? true, x.me?.googleLinked ?? false, x.options.googleClientId != null) : (true, false, false));
     return EdPage(
       kicker: s.edYourAccount,
       headline: s.edSettingsMega,
@@ -69,12 +97,15 @@ class EdSettingsScreen extends StatelessWidget {
           chevron: true,
           onTap: () => context.push(live ? Routes.editProfile : Routes.seller(me.id)),
         ),
-        if (live) EdRow(title: s.changePassword, chevron: true, onTap: () => context.push(Routes.changePassword)),
+        if (live) const EdAccountNotice(),
+        if (live) EdRow(title: hasPassword ? s.changePassword : s.setPassword, chevron: true, onTap: () => context.push(Routes.changePassword)),
+        if (live && (googleLinked || googleOffered))
+          EdRow(title: s.googleRow, subtitle: googleLinked ? s.googleLinkedSub : s.googleNotLinkedSub, chevron: true, onTap: () => _google(context, linked: googleLinked)),
         EdSectionLabel(s.edPreferencesLabel, index: '01'),
         EdRow(title: s.languageRow, subtitle: settings.language.nativeName, chevron: true, onTap: () => context.push(Routes.settingsLanguage)),
         EdRow(
           title: s.notifications,
-          subtitle: settings.notificationsAllowed ? s.notifRowOn : s.notifRowOff,
+          subtitle: live ? _notifications(s, context.watch<PhoneNotifications>().permission) : settings.notificationsAllowed ? s.notifRowOn : s.notifRowOff,
           chevron: true,
           onTap: () => context.push(Routes.settingsNotifications),
         ),
@@ -106,10 +137,12 @@ class EdSettingsScreen extends StatelessWidget {
         EdRow(title: s.blockedPeople, subtitle: s.blockedCount(blocked), chevron: true, onTap: () => context.push(Routes.blocked)),
         EdRow(
           title: s.myReports,
-          subtitle: reports.isEmpty ? s.reportsEmpty : s.reportsUnderReview(reports.length),
+          subtitle: reports.isEmpty ? s.reportsEmpty : s.reportsUnderReview(reports.where((r) => r.isOpen).length),
           chevron: true,
           onTap: () => showEdReportsSheet(context),
         ),
+        if (live) EdRow(title: s.decisionsAboutMe, subtitle: s.decisionsAboutMeHint, chevron: true, onTap: () => context.push(Routes.decisions)),
+        if (moderator) EdRow(title: s.moderation, subtitle: s.moderationSub, chevron: true, onTap: () => context.push(Routes.moderation)),
         EdRow(title: s.helpSafety, chevron: true, onTap: () => showEdHelpSheet(context), divider: false),
         EdSectionLabel(s.edLegalLabel, index: '03'),
         EdRow(title: s.termsOfService, chevron: true, onTap: () => context.push(Routes.terms)),
@@ -154,7 +187,7 @@ Future<void> showEdReportsSheet(BuildContext context) => showAppSheet<void>(
         final listings = sheet.read<ListingRepository>();
         final users = sheet.read<UserRepository>();
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-          EdLabel(s.reportsUnderReview(reports.length), color: ed.c.ink3),
+          EdLabel(s.reportsUnderReview(reports.where((r) => r.isOpen).length), color: ed.c.ink3),
           const SizedBox(height: EdSpace.sm),
           Semantics(header: true, child: Text(s.myReports, style: ed.t.headline)),
           const SizedBox(height: EdSpace.md),
@@ -171,7 +204,7 @@ Future<void> showEdReportsSheet(BuildContext context) => showAppSheet<void>(
                 },
                 if (r.listingId != null) sheet.loc(listings.byId(r.listingId!).title),
                 if (r.userId != null) users.byId(r.userId!).name,
-                '${Formatters.date(r.at)} · ${context.isLive ? s.reportOpen : s.reportUnderReview}',
+                '${Formatters.date(r.at)} · ${context.isLive ? s.reportStatusName(r.status) : s.reportUnderReview}',
               ].join(' · '),
             ),
           const SizedBox(height: EdSpace.xl),
@@ -235,8 +268,12 @@ class EdLanguageSettingsScreen extends StatelessWidget {
 class EdNotificationSettingsScreen extends StatelessWidget {
   const EdNotificationSettingsScreen({super.key});
 
-  static (String, String?) _label(AppStrings s, NotificationChannel ch) => switch (ch) {
+  static (String, String?) _label(AppStrings s, NotificationChannel ch, {required bool live}) => switch (ch) {
         NotificationChannel.offers => (s.chOffers, s.chOffersSub),
+        NotificationChannel.requests => (s.chRequests, s.chRequestsSub),
+        NotificationChannel.account => (s.chAccount, s.chAccountSub),
+        NotificationChannel.reservations when live => (s.chConfirmations, s.chConfirmationsSub),
+        NotificationChannel.priceDrops when live => (s.chListing, s.chListingSub),
         NotificationChannel.reservations => (s.chReservations, null),
         NotificationChannel.handovers => (s.chHandovers, null),
         NotificationChannel.savedSearches => (s.chSavedSearches, s.chSavedSearchesSub),
@@ -250,30 +287,19 @@ class EdNotificationSettingsScreen extends StatelessWidget {
     final s = context.strings;
     final ed = context.ed;
     final settings = context.watch<AppSettingsController>();
-    final off = !settings.notificationsAllowed;
+    final live = context.isLive;
+    // The switches say what I want; whether this phone shows anything is up
+    // to the phone. Neither changes the other.
+    final off = live ? context.watch<PhoneNotifications>().permission == PhonePermission.denied : !settings.notificationsAllowed;
     final ink = ed.c.isDark ? ed.c.ink : EdPalette.ink;
+    final channels = live
+        ? AppSettingsController.accountChannels
+        : NotificationChannel.values.where((c) => c != NotificationChannel.requests && c != NotificationChannel.account);
     return EdPage(
       headline: s.notifications,
+      body: live ? s.notifIntro : null,
       children: [
-        if (context.isLive)
-          EdNotice(
-            tone: off ? EdTone.warning : EdTone.success,
-            icon: off ? AppIcons.bell : AppIcons.check,
-            title: off ? s.pushMuted : s.pushAllowed,
-            body: off ? s.pushMutedBody : null,
-            actions: [
-              EdLabelButton(
-                label: off ? s.turnOn : s.turnOff,
-                underline: true,
-                color: ink,
-                onTap: () {
-                  settings.setNotificationsAllowed(off);
-                  if (off) context.read<LiveBackend?>()?.push.askPermission?.call();
-                },
-              ),
-            ],
-          )
-        else
+        if (live) ...[EdSectionLabel(s.phonePermission, index: '01', top: EdSpace.sm), const EdPhonePermission(), EdSectionLabel(s.whatToHear, index: '02')] else
         off
             ? EdNotice(
                 tone: EdTone.danger,
@@ -289,9 +315,9 @@ class EdNotificationSettingsScreen extends StatelessWidget {
                 actions: [EdLabelButton(label: s.previewDenied, underline: true, color: ink, onTap: () => settings.setNotificationsAllowed(false))],
               ),
         const SizedBox(height: EdSpace.md),
-        for (final ch in context.isLive ? AppSettingsController.accountChannels : NotificationChannel.values)
+        for (final ch in channels)
           Builder(builder: (context) {
-            final (title, sub) = _label(s, ch);
+            final (title, sub) = _label(s, ch, live: live);
             return EdRow(
               title: title,
               subtitle: sub,
@@ -383,7 +409,7 @@ class EdBlockedPeopleScreen extends StatelessWidget {
     return EdPage(
       kicker: s.blockedCount(ids.length),
       headline: s.blockedTitle,
-      body: s.blockedIntro,
+      body: context.isLive ? s.blockedIntroLive : s.blockedIntro,
       children: [
         if (ids.isEmpty)
           Padding(

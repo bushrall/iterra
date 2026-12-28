@@ -47,7 +47,7 @@ class UserRepository extends ChangeNotifier {
     _users[id] = known == null || fresh.ratingCounts.isNotEmpty || fresh.reviewCount != known.reviewCount
         ? fresh
         : fresh.copyWith(ratingCounts: known.ratingCounts, soldCount: known.soldCount);
-    if (known == null || known.name != fresh.name || known.avatar != fresh.avatar || known.reviewCount != fresh.reviewCount || fresh.ratingCounts.isNotEmpty) {
+    if (known == null || known.name != fresh.name || known.avatar != fresh.avatar || known.bio != fresh.bio || known.username != fresh.username || known.wilayaId != fresh.wilayaId || known.reviewCount != fresh.reviewCount || fresh.ratingCounts.isNotEmpty) {
       notifyListeners();
     }
     return id;

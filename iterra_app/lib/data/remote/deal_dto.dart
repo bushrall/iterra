@@ -1,3 +1,5 @@
+import '../models/reservation.dart';
+import '../models/variant.dart';
 import 'account_dto.dart';
 import 'json_fields.dart';
 import 'listing_dto.dart';
@@ -17,6 +19,10 @@ class MessageDto {
     required this.meetingId,
     required this.clientId,
     required this.createdAt,
+    this.editedAt,
+    this.deletedAt,
+    this.editableUntil,
+    this.deletableUntil,
   });
 
   factory MessageDto.fromJson(Map<String, dynamic> json) => MessageDto(
@@ -31,6 +37,10 @@ class MessageDto {
         meetingId: json.read<int?>('meeting_id'),
         clientId: json.read<String?>('client_id'),
         createdAt: json.date('created_at'),
+        editedAt: json.dateOrNull('edited_at'),
+        deletedAt: json.dateOrNull('deleted_at'),
+        editableUntil: json.dateOrNull('editable_until'),
+        deletableUntil: json.dateOrNull('deletable_until'),
       );
 
   final int id;
@@ -46,6 +56,14 @@ class MessageDto {
   final int? meetingId;
   final String? clientId;
   final DateTime createdAt;
+  final DateTime? editedAt;
+
+  /// Deleted for everyone: nothing is left of the content.
+  final DateTime? deletedAt;
+
+  /// Only on my own messages, while the server still accepts the change.
+  final DateTime? editableUntil;
+  final DateTime? deletableUntil;
 }
 
 class OfferDto {
@@ -86,13 +104,19 @@ class ReservationDto {
     required this.price,
     required this.status,
     required this.expiresAt,
+    this.createdAt,
+    this.cancelledById,
     this.listing,
     this.meeting,
+    this.buyer,
+    this.quantity = 1,
+    this.variant,
   });
 
   factory ReservationDto.fromJson(Map<String, dynamic> json) {
     final listing = json.objectOrNull('listing');
     final meeting = json.objectOrNull('meeting');
+    final buyer = json.objectOrNull('buyer');
     return ReservationDto(
       id: json.read<int>('id'),
       conversationId: json.read<int>('conversation_id'),
@@ -101,8 +125,13 @@ class ReservationDto {
       price: json.read<int>('price'),
       status: json.read<String>('status'),
       expiresAt: json.date('expires_at'),
+      createdAt: json.dateOrNull('created_at'),
+      cancelledById: json.read<int?>('cancelled_by_id'),
       listing: listing == null ? null : ListingDto.fromJson(listing),
       meeting: meeting == null ? null : MeetingDto.fromJson(meeting),
+      buyer: buyer == null ? null : PublicUserDto.fromJson(buyer),
+      quantity: json.read<int?>('quantity') ?? 1,
+      variant: ListingDto.choiceOrNull(json['variant']),
     );
   }
 
@@ -110,15 +139,34 @@ class ReservationDto {
   final int conversationId;
   final int listingId;
   final int buyerId;
-  final int price;
 
-  /// active, completed, cancelled or expired.
+  /// For all the units.
+  final int price;
+  final int quantity;
+  final VariantChoice? variant;
+
+  /// pending (waiting for the seller), active (confirmed), rejected,
+  /// completed, cancelled or expired.
   final String status;
   final DateTime expiresAt;
+  final DateTime? createdAt;
+  final int? cancelledById;
 
-  /// Only in `GET /me/reservations`.
+  /// Only in `GET /me/reservations` and `/me/reservation-requests`.
   final ListingDto? listing;
   final MeetingDto? meeting;
+
+  /// Only in `GET /me/reservation-requests`.
+  final PublicUserDto? buyer;
+
+  ReservationStatus get state => switch (status) {
+        'pending' => ReservationStatus.pending,
+        'active' => ReservationStatus.confirmed,
+        'rejected' => ReservationStatus.rejected,
+        'completed' => ReservationStatus.completed,
+        'expired' => ReservationStatus.expired,
+        _ => ReservationStatus.cancelled,
+      };
 }
 
 class MeetingDto {
@@ -179,6 +227,9 @@ class ConversationDto {
     required this.agreedPrice,
     required this.completedHandoverId,
     required this.reviewedByMe,
+    this.pinned = false,
+    this.flagged = false,
+    this.revision = 0,
   });
 
   factory ConversationDto.fromJson(Map<String, dynamic> json) {
@@ -199,6 +250,9 @@ class ConversationDto {
       agreedPrice: json.read<int?>('agreed_price'),
       completedHandoverId: json.read<int?>('completed_handover_id'),
       reviewedByMe: json.read<bool>('reviewed_by_me'),
+      pinned: json.read<bool?>('pinned') ?? false,
+      flagged: json.read<bool?>('flagged') ?? false,
+      revision: json.read<int?>('revision') ?? 0,
     );
   }
 
@@ -220,27 +274,35 @@ class ConversationDto {
   final int? completedHandoverId;
   final bool reviewedByMe;
 
-  ReservationDto? get activeReservation {
-    for (final r in reservations) {
-      if (r.status == 'active') return r;
-    }
-    return null;
-  }
+  final bool pinned;
+  final bool flagged;
+
+  /// Grows with every edited or deleted message.
+  final int revision;
+
+  ReservationDto? get activeReservation => reservations.where((r) => r.status == 'active').firstOrNull;
+
+  /// The buyer's request, while the seller has not answered.
+  ReservationDto? get pendingReservation => reservations.where((r) => r.status == 'pending').firstOrNull;
 }
 
 /// What every chat action answers: the deal as it now stands, and messages.
 class SnapshotDto {
-  const SnapshotDto({required this.conversation, required this.messages, required this.hasOlder});
+  const SnapshotDto({required this.conversation, required this.messages, required this.hasOlder, this.changed = const []});
 
   factory SnapshotDto.fromJson(Map<String, dynamic> json) => SnapshotDto(
         conversation: ConversationDto.fromJson(json.object('conversation')),
         messages: json.list('messages', MessageDto.fromJson),
         hasOlder: json.read<bool>('has_older'),
+        changed: json['changed'] == null ? const [] : json.list('changed', MessageDto.fromJson),
       );
 
   final ConversationDto conversation;
   final List<MessageDto> messages;
   final bool hasOlder;
+
+  /// Messages edited or deleted since the revision that was asked for.
+  final List<MessageDto> changed;
 }
 
 /// A completed sale or purchase.
@@ -254,6 +316,8 @@ class HandoverDto {
     required this.price,
     required this.completedAt,
     required this.reviewedByMe,
+    this.quantity = 1,
+    this.variant,
   });
 
   factory HandoverDto.fromJson(Map<String, dynamic> json) => HandoverDto(
@@ -265,6 +329,8 @@ class HandoverDto {
         price: json.read<int>('price'),
         completedAt: json.date('completed_at'),
         reviewedByMe: json.read<bool>('reviewed_by_me'),
+        quantity: json.read<int?>('quantity') ?? 1,
+        variant: ListingDto.choiceOrNull(json['variant']),
       );
 
   final int id;
@@ -272,7 +338,11 @@ class HandoverDto {
   final ListingDto listing;
   final PublicUserDto buyer;
   final PublicUserDto seller;
+
+  /// For all the units.
   final int price;
+  final int quantity;
+  final VariantChoice? variant;
   final DateTime completedAt;
   final bool reviewedByMe;
 }
@@ -349,6 +419,8 @@ class ReportDto {
     required this.userId,
     required this.details,
     required this.createdAt,
+    this.status = 'submitted',
+    this.alreadyReported = false,
   });
 
   factory ReportDto.fromJson(Map<String, dynamic> json) => ReportDto(
@@ -359,6 +431,8 @@ class ReportDto {
         userId: json.read<int?>('user_id'),
         details: json.read<String>('details'),
         createdAt: json.date('created_at'),
+        status: json.read<String?>('status') ?? 'submitted',
+        alreadyReported: json.read<bool?>('already_reported') ?? false,
       );
 
   final int id;
@@ -368,4 +442,10 @@ class ReportDto {
   final int? userId;
   final String details;
   final DateTime createdAt;
+
+  /// submitted, under_review, action_required, resolved or dismissed.
+  final String status;
+
+  /// Sending it again returned the report that is still open.
+  final bool alreadyReported;
 }

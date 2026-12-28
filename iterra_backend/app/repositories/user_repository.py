@@ -2,13 +2,30 @@
 
 from collections.abc import Iterable
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, union
 from sqlalchemy.orm import Session
 
-from app.models.deal import HandoverRecord, ReviewRecord
+from app.core.clock import utcnow
+from app.models.deal import HandoverRecord, ReservationRecord, ReviewRecord
 from app.models.listing import ListingRecord
 from app.models.social import BlockRecord
 from app.models.user import AuthSessionRecord, UserRecord
+
+
+def blocked_with(user_id: int):
+    """Ids of the people this person blocked or was blocked by (a subquery)."""
+    return union(
+        select(BlockRecord.blocked_id).where(BlockRecord.blocker_id == user_id),
+        select(BlockRecord.blocker_id).where(BlockRecord.blocked_id == user_id),
+    )
+
+
+def suspended_ids():
+    """Ids of the accounts suspended at this moment (a subquery)."""
+    return select(UserRecord.id).where(
+        UserRecord.suspended_at.is_not(None),
+        or_(UserRecord.suspended_until.is_(None), UserRecord.suspended_until > utcnow()),
+    )
 
 
 class UserRepository:
@@ -32,6 +49,9 @@ class UserRepository:
 
     def by_email(self, email: str) -> UserRecord | None:
         return self._db.scalar(select(UserRecord).where(UserRecord.email == email))
+
+    def by_google_sub(self, sub: str) -> UserRecord | None:
+        return self._db.scalar(select(UserRecord).where(UserRecord.google_sub == sub))
 
     def username_taken(self, username: str) -> bool:
         return self._db.scalar(select(UserRecord.id).where(UserRecord.username == username)) is not None
@@ -86,6 +106,17 @@ class UserRepository:
             or 0
         )
 
+    def units_sold(self, user_id: int) -> int:
+        """Units this person handed over as a seller."""
+        return (
+            self._db.scalar(
+                select(func.sum(ReservationRecord.quantity))
+                .join(ListingRecord, ListingRecord.id == ReservationRecord.listing_id)
+                .where(ListingRecord.owner_id == user_id, ReservationRecord.status == "completed")
+            )
+            or 0
+        )
+
     # ---- Blocks ----
     def is_blocked_between(self, a: int, b: int) -> bool:
         return (
@@ -99,6 +130,15 @@ class UserRepository:
             )
             is not None
         )
+
+    def hidden_from(self, user_id: int) -> set[int]:
+        """The people this person must not see, in either direction."""
+        rows = self._db.execute(
+            select(BlockRecord.blocker_id, BlockRecord.blocked_id).where(
+                or_(BlockRecord.blocker_id == user_id, BlockRecord.blocked_id == user_id)
+            )
+        )
+        return {a if b == user_id else b for a, b in rows}
 
     def blocked_by(self, user_id: int) -> list[int]:
         return list(

@@ -643,13 +643,14 @@ void main() {
           DraftLocalDataSource.toRow(
               const SavedDraft(id: 'd7', title: LocalizedText.all('Old draft'), categoryId: 'home', photoCount: 3, uploadFailed: true),
               createdAt: 1,
-              updatedAt: 1));
+              updatedAt: 1)
+            ..removeWhere((column, _) => const {'quantity', 'wilaya_id', 'variants'}.contains(column))); // added later
       await v1.close();
 
       final db = open();
       final store = DraftLocalDataSource(db);
       final old = (await store.getAll()).single;
-      expect(await (await db.database).getVersion(), 2);
+      expect(await (await db.database).getVersion(), AppDatabase.version);
       expect((old.id, old.title.en, old.photoCount, old.uploadFailed, old.photos.length, old.publishKey), ('d7', 'Old draft', 3, true, 0, null));
 
       // A v1 draft resumed with real photos has none to restore (they were
@@ -853,8 +854,8 @@ class _FlakyDraftStore extends DraftLocalDataSource {
   bool failSaves = false;
 
   @override
-  Future<void> save(SavedDraft draft) async {
+  Future<void> save(SavedDraft draft, {int? owner}) async {
     if (failSaves) throw const FileSystemException('disk full');
-    return super.save(draft);
+    return super.save(draft, owner: owner);
   }
 }

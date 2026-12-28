@@ -1,13 +1,13 @@
 {
   "project_info": {
-    "project_number": "785450178190",
-    "project_id": "iterra-9944f",
-    "storage_bucket": "iterra-9944f.firebasestorage.app"
+    "project_number": "910680610436",
+    "project_id": "iterra-app-779e4",
+    "storage_bucket": "iterra-app-779e4.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:785450178190:android:4b33a9719e472a6acfdbdf",
+        "mobilesdk_app_id": "1:910680610436:android:194fbda5841ede917594d1",
         "android_client_info": {
           "package_name": "dz.iterra.iterra"
         }
@@ -15,7 +15,7 @@
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyD93mVEwRz10nHubzeYhdmOc9iOzqtqRk8"
+          "current_key": "AIzaSyDHuFfghZRFBqlIrW4IUc8GaItSz248h-o"
         }
       ],
       "services": {

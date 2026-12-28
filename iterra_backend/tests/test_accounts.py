@@ -128,7 +128,9 @@ def test_every_private_route_needs_a_session(server):
     public = {
         ("GET", "/health"), ("GET", "/health/ready"), ("GET", "/listings"), ("GET", "/listings/{listing_id}"),
         ("GET", "/users/{user_id}"), ("GET", "/users/{user_id}/listings"), ("GET", "/users/{user_id}/reviews"),
-        ("POST", "/auth/register"), ("POST", "/auth/login"),
+        ("POST", "/auth/register"), ("POST", "/auth/login"), ("GET", "/auth/options"), ("POST", "/auth/google"),
+        ("POST", "/auth/password/forgot"), ("POST", "/auth/password/reset"),
+        ("GET", "/listings/{listing_id}/similar"), ("POST", "/auth/appeal"),
     }  # fmt: skip
     checked = 0
     for path, operations in server.get("/openapi.json").json()["paths"].items():
@@ -136,7 +138,7 @@ def test_every_private_route_needs_a_session(server):
             if (method.upper(), path) in public:
                 continue
             url = path
-            for name in ("conversation_id", "offer_id", "reservation_id", "meeting_id", "handover_id", "listing_id", "user_id"):
+            for name in ("conversation_id", "offer_id", "reservation_id", "meeting_id", "handover_id", "listing_id", "user_id", "message_id", "report_id"):
                 url = url.replace("{" + name + "}", "1")
             headers = {"content-length": "10"} if path == "/uploads/images" else {}
             answer = server.request(method.upper(), url, headers=headers)
@@ -191,20 +193,67 @@ def test_closing_an_account_erases_personal_data(server, amel, valid_listing, db
 
 
 # ---- Blocks, favourites, reports ----
-def test_a_block_stops_contact_in_both_directions(server, amel, valid_listing):
+def test_people_who_blocked_each_other_do_not_exist_for_each_other(server, amel, valid_listing):
     bilal = Person(server, "Bilal")
     item = amel.publish(valid_listing)
     chat = bilal.open_chat(item["id"])
+    bilal.ok("POST", f"/conversations/{chat}/messages", {"text": "Hi"})
+    bilal.ok("PUT", f"/me/favourites/{item['id']}")
     amel.ok("PUT", f"/me/blocks/{bilal.id}")
     amel.ok("PUT", f"/me/blocks/{bilal.id}")
     assert [p["id"] for p in amel.ok("GET", "/me/blocks")] == [bilal.id]
-    for person in (amel, bilal):
-        refused(person.post(f"/conversations/{chat}/messages", {"text": "Hi"}), 403, "cannot_contact")
-    refused(bilal.post(f"/conversations/{chat}/offers", {"amount": 100}), 403, "cannot_contact")
-    # The blocked person is not told who blocked whom.
-    assert bilal.ok("GET", f"/conversations/{chat}")["conversation"]["blocked_by_me"] is False
+    assert bilal.ok("GET", "/me/blocks") == []  # who blocked whom is not told
+    for person, other in ((amel, bilal), (bilal, amel)):
+        assert person.ok("GET", "/conversations") == []
+        for method, path, body in (
+            ("GET", f"/conversations/{chat}", None),
+            ("POST", f"/conversations/{chat}/messages", {"text": "Hi"}),
+            ("POST", f"/conversations/{chat}/offers", {"amount": 100}),
+            ("POST", f"/conversations/{chat}/reservation", None),
+            ("GET", f"/users/{other.id}", None),
+            ("GET", f"/users/{other.id}/listings", None),
+            ("GET", f"/users/{other.id}/reviews", None),
+        ):
+            refused(person.call(method, path, json=body), 404, "not_found")
+    assert bilal.ok("GET", "/listings")["total"] == 0 and bilal.ok("GET", "/listings?q=coat")["total"] == 0
+    refused(bilal.get(f"/listings/{item['id']}"), 404, "not_found")
+    refused(bilal.post("/conversations", {"listing_id": item["id"]}), 403, "cannot_contact")
+    refused(bilal.call("PUT", f"/me/favourites/{item['id']}"), 404, "not_found")
+    assert bilal.ok("GET", "/me/favourites") == []
+    # Everybody else, and the owner, still see it.
+    assert Person(server, "Chahra").ok("GET", "/listings")["total"] == 1 == amel.ok("GET", "/listings")["total"]
+
     amel.ok("DELETE", f"/me/blocks/{bilal.id}")
+    bilal.ok("POST", f"/conversations/{chat}/messages", {"text": "Hi again"})
+    assert len(amel.ok("GET", f"/conversations/{chat}")["messages"]) == 2
+    assert bilal.ok("GET", "/listings")["total"] == 1 == len(bilal.ok("GET", "/me/favourites"))
+
+
+def test_a_block_ends_the_deals_between_the_two(server, amel, valid_listing):
+    bilal, chahra = Person(server, "Bilal"), Person(server, "Chahra")
+    kept, asked, held = (amel.publish(valid_listing, title=t) for t in ("Kept", "Asked", "Held"))
+    chahra.reserve(chahra.open_chat(kept["id"]))
+    bilal.ask_for(bilal.open_chat(asked["id"]))
+    bilal.reserve(bilal.open_chat(held["id"]))
+    amel.ok("PUT", f"/me/blocks/{bilal.id}")
+    assert [r["status"] for r in bilal.ok("GET", "/me/reservations")] == ["cancelled", "rejected"]
+    assert {i["title"]: i["status"] for i in server.get("/listings").json()["items"]} == {
+        "Kept": "reserved", "Asked": "active", "Held": "active",
+    }  # fmt: skip
+    # A cancelled reservation is news the buyer needs, even from somebody hidden.
+    assert bilal.notifications()[:2] == ["reservation_cancelled", "reservation_rejected"]
+    amel.ok("DELETE", f"/me/blocks/{bilal.id}")
+    assert bilal.ok("GET", "/me/reservations")[0]["status"] == "cancelled"  # nothing starts again by itself
+
+
+def test_unblocking_does_not_bring_back_a_deleted_conversation(server, amel, valid_listing):
+    bilal = Person(server, "Bilal")
+    chat = bilal.open_chat(amel.publish(valid_listing)["id"])
     bilal.ok("POST", f"/conversations/{chat}/messages", {"text": "Hi"})
+    amel.ok("DELETE", f"/conversations/{chat}")
+    amel.ok("PUT", f"/me/blocks/{bilal.id}")
+    amel.ok("DELETE", f"/me/blocks/{bilal.id}")
+    assert amel.ok("GET", "/conversations") == [] and len(bilal.ok("GET", "/conversations")) == 1
 
 
 def test_favourites_are_kept_and_announce_price_drops(server, amel, valid_listing):
@@ -227,7 +276,7 @@ def test_reports_are_private_to_their_author(server, amel, valid_listing):
     bilal = Person(server, "Bilal")
     item = amel.publish(valid_listing)
     sent = bilal.ok("POST", "/me/reports", {"target": "listing", "reason": "misleading", "listing_id": item["id"]})
-    assert sent["status"] == "received"
+    assert sent["status"] == "submitted" and sent["already_reported"] is False
     assert [r["id"] for r in bilal.ok("GET", "/me/reports")] == [sent["id"]]
     assert amel.ok("GET", "/me/reports") == []
     assert bilal.post("/me/reports", {"target": "person", "reason": "spam"}).status_code == 422

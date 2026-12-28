@@ -43,3 +43,22 @@ services:
       # Left empty, notifications are only listed inside the app.
       - key: ITERRA_FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false
+      # E-mails with codes (confirm an address, forgotten password). Brevo works
+      # on the free plan, whose SMTP ports are blocked. Provider "brevo" turns
+      # them on: only once the new app version is on the phones.
+      - key: ITERRA_EMAIL_PROVIDER
+        sync: false
+      - key: ITERRA_EMAIL_FROM
+        sync: false
+      - key: ITERRA_BREVO_API_KEY
+        sync: false
+      # OAuth client ID of type "Web application" (Google sign-in).
+      - key: ITERRA_GOOGLE_CLIENT_IDS
+        sync: false
+      # E-mail address of the owner: the only account that suspends, answers
+      # appeals and reads the log. Empty: the first moderator below.
+      - key: ITERRA_OWNER_EMAIL
+        sync: false
+      # E-mail addresses of the moderators, separated by commas.
+      - key: ITERRA_MODERATOR_EMAILS
+        sync: false

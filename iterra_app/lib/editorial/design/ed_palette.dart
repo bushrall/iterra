@@ -41,6 +41,9 @@ abstract final class EdPalette {
   static const lilacInk = Color(0xFF4B3A73);
   static const powderInk = Color(0xFF23476A);
 
+  /// Ground of destructive buttons, under white text (10:1).
+  static const darkRed = Color(0xFF8B1A1A);
+
   static const error = Color(0xFFB3263A);
   static const errorOnDark = Color(0xFFF28C98);
 
