@@ -21,6 +21,9 @@ enum EdButtonStyle {
 
   /// Text only, uppercase.
   ghost,
+
+  /// Solid dark red: removes something for good.
+  danger,
 }
 
 /// Pill / block button of the editorial design. `onPressed: null` disables.
@@ -62,6 +65,7 @@ class EdButton extends StatelessWidget {
       EdButtonStyle.outline => (Colors.transparent, c.ink, Border.all(color: c.ink.withValues(alpha: .7))),
       EdButtonStyle.accent => (c.accent, c.onAccent, null),
       EdButtonStyle.ghost => (Colors.transparent, c.ink, null),
+      EdButtonStyle.danger => (EdPalette.darkRed, EdPalette.white, null),
     };
     final text = Text(
       ed.upper(label),

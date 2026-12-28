@@ -19,6 +19,7 @@ from app.core.clock import utcnow
 from app.core.config import Settings
 from app.models.notification import NotificationRecord
 from app.services.cleanup_service import CleanupService
+from app.services.community_links import CommunityLinks
 from app.services.expiry_service import ExpiryService
 from app.services.image_storage import CloudinaryImageStorage, ImageStorage
 from app.services.push_queue import PushQueue
@@ -83,6 +84,7 @@ class Worker:
         if self._last_cleanup is None or (now - self._last_cleanup).total_seconds() >= CLEANUP_EVERY_SECONDS:
             self._last_cleanup = now
             self._step("clean-up", lambda db: CleanupService(db).forget_old_rows())
+            self._step("community links", lambda db: CommunityLinks(db).renew())
             if self._can_delete_photos and self._settings.unused_photo_days > 0:
                 days = self._settings.unused_photo_days
                 self._step("photo clean-up", lambda db: CleanupService(db).delete_unused_photos(self._storage, days=days))

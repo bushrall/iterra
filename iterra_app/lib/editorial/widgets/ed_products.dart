@@ -13,6 +13,7 @@ import '../../shared/widgets/feedback/app_toast.dart';
 import '../design/ed_palette.dart';
 import '../design/ed_theme.dart';
 import '../design/ed_tokens.dart';
+import 'ed_buttons.dart';
 import 'ed_photo.dart';
 import '../../core/utils/bidi_text.dart';
 
@@ -22,9 +23,15 @@ String edPrice(BuildContext context, int amount) => '${Formatters.amount(amount)
 /// Photo with a two-line caption under it, as in the references' product
 /// rows ("Gucci / $750"): name, then price. No card, no border.
 class EdProductTile extends StatelessWidget {
-  const EdProductTile({super.key, required this.listing, required this.onTap, this.aspectRatio = 4 / 5, this.radius = EdRadius.image, this.width, this.showFavourite = false});
+  const EdProductTile({super.key, required this.listing, required this.onTap, this.aspectRatio = 4 / 5, this.radius = EdRadius.image, this.width, this.showFavourite = false, this.caption, this.onMore});
 
   final Listing listing;
+
+  /// A line under the price: why it is shown.
+  final String? caption;
+
+  /// Opens the options of the item, also with a long press.
+  final VoidCallback? onMore;
   final VoidCallback onTap;
   final double aspectRatio;
   final double radius;
@@ -38,6 +45,7 @@ class EdProductTile extends StatelessWidget {
     final price = edPrice(context, listing.price);
     final tile = Pressable(
       onTap: onTap,
+      onLongPress: onMore,
       scale: .97,
       semanticLabel: '$title, $price',
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
@@ -46,8 +54,7 @@ class EdProductTile extends StatelessWidget {
           if (showFavourite) PositionedDirectional(top: 6, end: 6, child: EdHeart(listingId: listing.id, size: 34)),
         ]),
         const SizedBox(height: 8),
-        ExcludeSemantics(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _withMore(context, title, Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             ContentText(title, style: ed.t.small.copyWith(color: ed.c.ink), maxLines: 1, overflow: TextOverflow.ellipsis),
             const SizedBox(height: 1),
             Row(children: [
@@ -58,11 +65,20 @@ class EdProductTile extends StatelessWidget {
                     style: ed.t.price.copyWith(fontSize: 11, color: ed.c.ink3, decoration: TextDecoration.lineThrough, decorationColor: ed.c.ink3)),
               ],
             ]),
-          ]),
-        ),
+            if (caption != null) Text(caption!, style: ed.t.small.copyWith(fontSize: 11, color: ed.c.ink3), maxLines: 2, overflow: TextOverflow.ellipsis),
+          ])),
       ]),
     );
     return width == null ? tile : SizedBox(width: width, child: tile);
+  }
+
+  Widget _withMore(BuildContext context, String title, Widget text) {
+    final words = ExcludeSemantics(child: text);
+    if (onMore == null) return words;
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Expanded(child: words),
+      EdCircleButton(icon: AppIcons.more, size: 36, style: EdCircleStyle.plain, semanticLabel: '${context.strings.optionsForItem}, $title', onPressed: onMore),
+    ]);
   }
 }
 
@@ -131,12 +147,17 @@ class EdProductRail extends StatelessWidget {
 /// the second column dropped, captions under each. Replaces the uniform
 /// grid of identical cards.
 class EdMosaic extends StatelessWidget {
-  const EdMosaic({super.key, required this.listings, required this.onOpen, this.showFavourite = false, this.padding});
+  const EdMosaic({super.key, required this.listings, required this.onOpen, this.showFavourite = false, this.padding, this.stagger = true, this.captionOf, this.onMore});
 
   final List<Listing> listings;
   final ValueChanged<Listing> onOpen;
   final bool showFavourite;
   final EdgeInsetsGeometry? padding;
+
+  /// The second column starts lower.
+  final bool stagger;
+  final String? Function(Listing)? captionOf;
+  final ValueChanged<Listing>? onMore;
 
   /// Proportions cycle so no two neighbours match.
   static const _ratios = [.78, 1.0, .68, .9, 1.08, .74];
@@ -152,6 +173,8 @@ class EdMosaic extends StatelessWidget {
           listing: listings[i],
           aspectRatio: _ratios[i % _ratios.length],
           showFavourite: showFavourite,
+          caption: captionOf?.call(listings[i]),
+          onMore: onMore == null ? null : () => onMore!(listings[i]),
           onTap: () => onOpen(listings[i]),
         ),
       );
@@ -162,7 +185,7 @@ class EdMosaic extends StatelessWidget {
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(child: Column(children: left)),
         const SizedBox(width: 12),
-        Expanded(child: Column(children: [const SizedBox(height: 48), ...right])),
+        Expanded(child: Column(children: [if (stagger) const SizedBox(height: 48), ...right])),
       ]),
     );
   }

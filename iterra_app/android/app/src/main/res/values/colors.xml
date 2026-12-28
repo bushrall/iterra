@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Paper, the light ground of the Iterra logo. -->
+    <color name="ic_launcher_background">#F3F2EF</color>
+    <!-- The window before the first frame, and the ground of the launch
+         animation (lib/app/launch_animation.dart). Dark: values-night. -->
+    <color name="launch_background">#F3F2EF</color>
+</resources>

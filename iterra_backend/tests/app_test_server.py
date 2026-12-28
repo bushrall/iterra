@@ -1,11 +1,14 @@
 """The real API on 127.0.0.1 for the Flutter end-to-end tests.
 
 Everything is the production code (routers, services, SQL, background worker,
-Cloudinary SDK), with four differences that only exist in this file:
+Cloudinary SDK), with a few differences that only exist in this file:
 
 - the database is a new SQLite file, or `--database-url` (E2E_DATABASE_URL), never data/iterra.db;
 - photos go to tests/fake_cloudinary.py instead of a Cloudinary account;
 - password hashing is cheap, and the sign-in limit is off;
+- with `--email`, codes go to a list (`GET /_test/emails`) instead of an email
+  provider; Google ID tokens are the JSON of an identity, prefixed with "test:";
+- `moderator@example.test` is a moderator, and `owner@example.test` the owner, once `POST /_test/verify` verified it;
 - `POST /_test/clock {"hours": 25}` moves the server's clock forward, so an
   expiry can be tested without waiting for a day.
 
@@ -15,6 +18,7 @@ It prints `READY <port>` when it accepts requests::
 """
 
 import argparse
+import json
 import os
 import socket
 import tempfile
@@ -28,6 +32,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--database-url", default=os.environ.get("E2E_DATABASE_URL"))
+    parser.add_argument("--email", action="store_true", help="ask new accounts to verify their address")
     args = parser.parse_args()
 
     # The clock is replaced before anything imports it.
@@ -49,6 +54,12 @@ def main() -> None:
                 "ITERRA_AUTH_RATE_LIMIT": "0",
                 "ITERRA_UPLOAD_RATE_LIMIT": "0",
                 "CLOUDINARY_UPLOAD_PREFIX": photos.url,
+                "ITERRA_MODERATOR_EMAILS": "moderator@example.test",
+                "ITERRA_OWNER_EMAIL": "owner@example.test",
+                "ITERRA_GOOGLE_CLIENT_IDS": "test-client.apps.googleusercontent.com",
+                "ITERRA_EMAIL_PROVIDER": "brevo" if args.email else "",
+                "ITERRA_EMAIL_FROM": "iterra@example.test",
+                "ITERRA_BREVO_API_KEY": "not-a-real-key",
             }
         )
         os.environ.pop("DATABASE_URL", None)
@@ -63,6 +74,37 @@ def main() -> None:
         cloudinary.config(upload_prefix=photos.url)
         security._N = 2**4
         app = create_app()
+
+        from app.database import SessionLocal
+        from app.models.user import UserRecord
+        from app.routers.auth import get_email_sender, get_google_verifier
+        from app.services.google_identity import GoogleIdentity
+
+        emails: list[dict] = []
+
+        class ListedEmails:
+            def send(self, to: str, *, subject: str, text: str, html: str) -> None:
+                emails.append({"to": to, "subject": subject, "text": text})
+
+        class TestIdentities:
+            def verify(self, id_token: str) -> GoogleIdentity:
+                return GoogleIdentity(**json.loads(id_token.removeprefix("test:")))
+
+        app.dependency_overrides[get_google_verifier] = TestIdentities
+        if args.email:
+            app.dependency_overrides[get_email_sender] = ListedEmails
+
+        @app.get("/_test/emails")
+        def sent_emails() -> list[dict]:
+            return emails
+
+        @app.post("/_test/verify")
+        def verify(body: dict[str, str]) -> dict:
+            with SessionLocal() as db:
+                user = db.query(UserRecord).filter_by(email=body["email"]).one()
+                user.email_verified_at = clock.utcnow()
+                db.commit()
+            return {}
 
         @app.post("/_test/clock")
         def move_clock(body: dict[str, float]) -> dict:

@@ -18,7 +18,14 @@ export 'strings/profile_strings.dart';
 export 'strings/settings_strings.dart';
 export 'strings/editorial_strings.dart';
 export 'strings/account_strings.dart';
+export 'strings/deal_strings.dart';
 export 'strings/error_strings.dart';
+export 'strings/identity_strings.dart';
+export 'strings/trust_strings.dart';
+export 'strings/stock_strings.dart';
+export 'strings/variant_strings.dart';
+export 'strings/discovery_strings.dart';
+export 'strings/desk_strings.dart';
 
 /// Entry point for every user-facing string.
 ///

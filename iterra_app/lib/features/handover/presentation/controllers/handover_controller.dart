@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/utils/app_clock.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../data/models/conversation.dart';
+import '../../../../data/models/variant.dart';
 import '../../../../data/models/transaction_record.dart';
 import '../../../../data/repositories/listing_repository.dart';
 import '../../../../data/repositories/user_repository.dart';
@@ -71,6 +72,12 @@ class HandoverController extends ChangeNotifier {
 
   /// What is paid at the meeting.
   int get price => _listings.byId(_listingId).price;
+
+  /// Units handed over.
+  int get quantity => 1;
+
+  /// The size and color handed over, when there was a choice.
+  VariantChoice? get variant => null;
 
   String get listingId => _listingId;
 

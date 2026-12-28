@@ -53,7 +53,7 @@ Why each dependency is there:
 
 ## Endpoints
 
-Everything except `/health`, `/auth/register`, `/auth/login`, `GET /listings…` and `GET /users/…` needs `Authorization: Bearer <token>`, as returned by registering or signing in. Swagger UI is at **http://127.0.0.1:8000/docs** while the server runs.
+Everything except `/health`, `/auth/options`, `/auth/register`, `/auth/login`, `/auth/google`, `/auth/password/forgot`, `/auth/password/reset`, `GET /listings…` and `GET /users/…` needs `Authorization: Bearer <token>`, as returned by registering or signing in. Swagger UI is at **http://127.0.0.1:8000/docs** while the server runs.
 
 | Method | Path | What it does |
 |---|---|---|
@@ -61,17 +61,28 @@ Everything except `/health`, `/auth/register`, `/auth/login`, `GET /listings…`
 | POST | `/listings` | Publish a listing |
 | GET | `/listings/{listing_id}` | One listing |
 | PATCH | `/listings/{listing_id}` | Change my listing |
-| DELETE | `/listings/{listing_id}` | Take my listing down |
+| DELETE | `/listings/{listing_id}` | Take my listing down (not while units are reserved) |
+| GET | `/listings/{listing_id}/stock` | The stock of my listing and its history |
+| PUT | `/listings/{listing_id}/stock` | Set the units left: `available`, and `expected`, the figure the seller was looking at |
 | POST | `/uploads/images` | Upload product photos |
 | POST | `/auth/register` | Create an account and sign in |
 | POST | `/auth/login` | Sign in |
+| GET | `/auth/options` | Which ways to sign in this server offers |
+| POST | `/auth/google` | Sign in, or create an account, with a Google ID token |
+| POST | `/auth/email/code` | Send a code to confirm my address |
+| POST | `/auth/email/verify` | Confirm my address with the code |
+| POST | `/auth/email/correct` | Correct an address that was never confirmed |
+| POST | `/auth/password/forgot` | Send a code to choose a new password |
+| POST | `/auth/password/reset` | Choose a new password with the code |
+| PUT, DELETE | `/me/google` | Link or unlink Google |
 | POST | `/auth/logout` | End this session |
 | POST | `/auth/password` | Change the password and sign out every other phone |
 | GET | `/me` | My account, with the private fields |
 | PATCH | `/me` | Change my profile or preferences |
 | POST | `/me/delete` | Close my account (needs the password) |
 | GET | `/me/listings` | Everything I published, sold items included |
-| GET | `/me/reservations` | My reservations as a buyer, newest first |
+| GET | `/me/reservations` | My requests and reservations as a buyer, newest first |
+| GET | `/me/reservation-requests` | What buyers asked me for, newest first |
 | GET | `/me/handovers` | My completed sales and purchases, newest first |
 | GET | `/me/favourites` | Items I saved, newest first |
 | PUT | `/me/favourites/{listing_id}` | Save an item |
@@ -97,7 +108,13 @@ Everything except `/health`, `/auth/register`, `/auth/login`, `GET /listings…`
 | POST | `/offers/{offer_id}/accept` | Accept an offer or counteroffer |
 | POST | `/offers/{offer_id}/decline` | Decline an offer or counteroffer |
 | POST | `/offers/{offer_id}/withdraw` | Withdraw my offer |
-| POST | `/conversations/{conversation_id}/reservation` | Reserve the item (buyer) |
+| PATCH | `/conversations/{conversation_id}/state` | Pin or star it, for me |
+| DELETE | `/conversations/{conversation_id}` | Delete it, for me |
+| PATCH | `/messages/{message_id}` | Edit my message |
+| DELETE | `/messages/{message_id}?for=me\|everyone` | Delete a message for me, or mine for everyone |
+| POST | `/conversations/{conversation_id}/reservation` | Ask to reserve the item (buyer); optional body `{"quantity": 2}` |
+| POST | `/reservations/{reservation_id}/accept` | Accept a request (seller): its units are held for 24 h |
+| POST | `/reservations/{reservation_id}/reject` | Decline a request (seller) |
 | POST | `/reservations/{reservation_id}/cancel` | Cancel a reservation |
 | POST | `/reservations/{reservation_id}/meetings` | Suggest where and when to meet |
 | POST | `/meetings/{meeting_id}/agree` | Agree to a meeting |
@@ -105,6 +122,23 @@ Everything except `/health`, `/auth/register`, `/auth/login`, `GET /listings…`
 | POST | `/reservations/{reservation_id}/handover-code` | Get a one-time code to show |
 | POST | `/reservations/{reservation_id}/handover-confirm` | Confirm the handover with the other person's code |
 | POST | `/handovers/{handover_id}/review` | Review the other person |
+| GET | `/listings/{listing_id}/similar` | Items comparable to this one, closest first; `same_size` for the exact size only |
+| GET | `/me/recommendations` | Picked for me, page by page, with a reason code for each item |
+| POST | `/me/activity` | What I saw, opened and searched, for my recommendations only |
+| PUT, DELETE | `/me/recommendations/feedback/{listing_id}` | Not interested, more or less like this; take it back |
+| DELETE | `/me/recommendations/history` | Forget what I saw, searched and answered |
+| GET | `/me/drafts` | My unfinished listings |
+| PUT, DELETE | `/me/drafts/{draft_id}` | Save a draft (anything may be missing); delete it |
+| GET | `/me/moderation` | Decisions about me, with their reason and my appeals |
+| POST | `/me/moderation/{action_id}/appeal` | Contest a decision (once, within 14 days) |
+| POST | `/auth/appeal` | The same for somebody who cannot sign in, with their password or Google |
+| GET | `/admin/overview` | Moderators: the figures of the desk |
+| GET | `/admin/reports` | Moderators: reports by status, target, reason and words |
+| GET | `/admin/reports/{report_id}` | Moderators: one report, the account and the listing |
+| POST | `/admin/reports/{report_id}/decision` | Moderators: dismiss, warn, restrict, suspend, disable, remove the listing… |
+| GET | `/admin/appeals`, `/admin/appeals/{appeal_id}` | Owner: appeals and the decisions they are about |
+| POST | `/admin/appeals/{appeal_id}/decision` | Owner: under review, accept (takes the decision back) or reject |
+| GET | `/admin/actions` | Owner: the log of every decision |
 | GET | `/health` | Liveness check |
 | GET | `/health/ready` | Readiness check: the database answers |
 
@@ -150,16 +184,24 @@ The server adds `id` (an integer it assigns), `status` (`active`) and `created_a
 | `listings`, `publish_keys` | Items; idempotency keys | `owner_id` is empty for items published before accounts |
 | `uploads` | Who uploaded which photo, and whether it is used | |
 | `conversations`, `messages` | One conversation per buyer and item | Unique `client_id` per sender |
-| `offers`, `reservations`, `meetings`, `handovers` | The deal | At most one active reservation per item, one handover per reservation |
+| `offers`, `reservations`, `meetings`, `handovers` | The deal | At most one confirmed reservation and one open request per conversation, one handover per reservation; `reservations.quantity` units, `price` is for all of them |
+| `stock_movements` | What happened to the stock of each listing | Written with the change it describes, never edited |
 | `reviews` | Ratings after a handover | One per person and handover |
 | `notifications`, `device_tokens` | In-app list and push queue; phones | |
-| `favourites`, `blocks`, `reports` | | Unique pairs |
+| `favourites`, `blocks` | | Unique pairs |
+| `listing_variants` | The sizes and colors of a listing, each with its own units | Unique size and color per listing; `reservations.variant_id` says which one |
+| `listing_drafts` | Unfinished listings, private to their author | |
+| `listing_interests`, `searches`, `recommendation_feedback`, `recommendation_profiles`, `recommendation_links` | What the recommendations learn from, the calculated page of each person, items liked by the same people | Erased with the account, or on request |
+| `reports`, `moderation_actions` | Reports with a copy of what was reported; every decision, its author, reason, note, previous and new status | On PostgreSQL a trigger refuses to change or delete a decision |
+| `appeals` | Who contests which decision, why, and the answer | One per decision |
+| `email_codes` | Salted hashes of the codes sent by e-mail | One use, 15 minutes, 5 attempts |
+| `conversation_states`, `hidden_messages` | What each person pinned, starred, deleted for themselves | One per person |
 
 Exact columns: `app/models/` and the migrations. A test checks that both agree.
 
 ### Migrations (Alembic)
 
-`20261212_0001` creates the Sprint 1 tables; `20261221_0002` adds accounts and deals without changing existing rows. They run with
+`20261212_0001` creates the Sprint 1 tables; `20261221_0002` adds accounts and deals without changing existing rows; `20261224_0003` adds reservation requests, message changes, the organised inbox, moderation, e-mail codes and Google, also without changing or removing existing data (accounts that exist are not forced to confirm their address, reservations that are held stay held). `20261224_0005` adds sizes and colors, drafts, recommendations and appeals; existing listings keep their single quantity. They run with
 
 ```bash
 alembic upgrade head
@@ -170,6 +212,19 @@ from `iterra_backend/`, against the database the server would use (`DATABASE_URL
 A later schema change gets a new revision (`alembic revision -m "..."`, then write `upgrade()`), never an edit of the first one.
 
 Deployment (Supabase PostgreSQL + Render): see [`../DEPLOYMENT_GUIDE.md`](../DEPLOYMENT_GUIDE.md).
+
+## Stock
+
+`listings.quantity` counts every unit offered so far. Nothing else is stored:
+reserved units are the sum of the active reservations, sold units the sum of the
+completed ones, and `available = quantity - reserved - sold`. Every change locks the
+listing row first, so two requests at the same moment are handled one after the other.
+`StockService.settle` is the only place that decides the status: `active` while units
+are left, `reserved` when the rest is only held, `sold` (sold out) when nothing is left
+or held. New stock makes a sold-out listing `active` again. `removed` is separate.
+Pending requests hold nothing; units are committed when the seller accepts.
+
+`20261224_0004` adds this: every existing listing becomes one unit and keeps its status.
 
 ## Items published before accounts
 

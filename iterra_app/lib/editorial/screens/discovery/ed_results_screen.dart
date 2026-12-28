@@ -7,11 +7,13 @@ import '../../../core/icons/app_icons.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../data/models/listing.dart';
+import '../../../data/reference/category_catalog.dart';
 import '../../../data/repositories/reference_repository.dart';
 import '../../../features/search/presentation/controllers/listing_search_controller.dart';
 import '../../../features/search/presentation/widgets/filters_sheet.dart';
 import '../../../features/search/presentation/widgets/search_labels.dart';
 import '../../../features/search/presentation/widgets/sort_sheet.dart';
+import '../../../shared/widgets/dialogs/wilaya_sheet.dart';
 import '../../../shared/widgets/feedback/app_toast.dart';
 import '../../../shared/widgets/feedback/offline_strip.dart';
 import '../../design/ed_theme.dart';
@@ -43,12 +45,19 @@ class _EdResultsScreenState extends State<EdResultsScreen> {
     final f = context.read<ListingSearchController>().filters;
     final parts = <String>[
       if (f.categoryId != null) s.of(ref.category(f.categoryId!).label),
+      for (final (label, _) in f.detailLabels(s, context.read<ListingSearchController>())) label,
       if (f.hasPriceFilter) '${Formatters.amount(f.minPrice)}–${Formatters.amount(f.maxPrice)}',
       for (final c in f.conditions) s.of(c.label),
       for (final w in f.wilayas) s.of(ref.wilaya(w).name),
     ];
     final saved = context.read<ListingSearchController>().saveCurrentSearch(label: label, summary: parts.isEmpty ? s.allObjects : parts.join(' · '));
     AppToast.show(context, saved ? (context.isLive ? s.searchSavedLive : s.searchSaved) : s.searchAlreadySaved, icon: AppIcons.bell);
+  }
+
+  Future<void> _chooseWilaya() async {
+    final search = context.read<ListingSearchController>();
+    final id = await showWilayaSheet(context, selectedId: '');
+    if (id != null) search.setFilters(search.filters.copyWith(wilayas: {id}));
   }
 
   void _open(Listing l) => context.push(Routes.product(l.id));
@@ -61,9 +70,10 @@ class _EdResultsScreenState extends State<EdResultsScreen> {
     final ref = context.read<ReferenceRepository>();
     final f = search.filters;
     final results = search.results;
-    final label = f.query.isNotEmpty ? f.query : f.categoryId != null ? context.loc(ref.category(f.categoryId!).label) : s.allObjects;
+    final label = f.query.isNotEmpty ? f.query : f.sectionLabel(s) ?? (f.categoryId != null ? context.loc(ref.category(f.categoryId!).label) : s.allObjects);
     final active = <(String, VoidCallback)>[
       if (f.categoryId != null) (context.loc(ref.category(f.categoryId!).label), search.clearCategory),
+      ...f.detailLabels(s, search),
       if (f.hasPriceFilter) ('${Formatters.amount(f.minPrice)}–${Formatters.amount(f.maxPrice)}', search.clearPrice),
       for (final c in f.conditions) (context.loc(c.label), () => search.removeCondition(c)),
       for (final w in f.wilayas) (context.loc(ref.wilaya(w).name), () => search.removeWilaya(w)),
@@ -98,9 +108,18 @@ class _EdResultsScreenState extends State<EdResultsScreen> {
           ),
         ),
         const SliverToBoxAdapter(child: SizedBox(height: EdSpace.lg)),
+        if (f.categoryId != null && f.subcategoryId == null) ...[
+          SliverToBoxAdapter(
+            child: EdChipRow(children: [
+              for (final x in CategoryCatalog.of(f.categoryId!).subcategories) EdChip(label: context.loc(x.label), onTap: () => search.setSubcategory(x.id)),
+            ]),
+          ),
+          const SliverToBoxAdapter(child: SizedBox(height: EdSpace.xs)),
+        ],
         SliverToBoxAdapter(
           child: EdChipRow(children: [
             for (final (text, remove) in active) EdChip(label: text, selected: true, removable: true, onTap: remove),
+            if (f.wilayas.isEmpty) EdChip(label: s.wilaya, icon: AppIcons.pin, onTap: _chooseWilaya),
             EdChip(label: f.sort.short(s), icon: AppIcons.sort, onTap: () => showSortSheet(context)),
             EdChip(label: s.saveSearch, icon: AppIcons.bell, onTap: () => _save(label)),
           ]),

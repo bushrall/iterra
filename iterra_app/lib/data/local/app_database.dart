@@ -8,7 +8,8 @@ import 'draft_local_data_source.dart';
 /// The app's local SQLite database (`iterra.db` in the app's databases
 /// folder). It holds data that must survive closing the app and work
 /// without a connection. Sprint 1: the listing drafts (v1), their photos
-/// and publish keys (v2).
+/// and publish keys (v2), how many units are for sale (v3), and what drafts
+/// need to follow their account (v4).
 ///
 /// Schema changes go through [migrations]: each entry upgrades the
 /// database from the previous version. A fresh install runs them all in
@@ -30,7 +31,7 @@ class AppDatabase {
   static const fileName = 'iterra.db';
 
   /// Current schema version. Must equal `migrations.length`.
-  static const version = 2;
+  static const version = 4;
 
   /// `migrations[i]` takes the schema from version `i` to `i + 1`.
   @visibleForTesting
@@ -79,6 +80,25 @@ class AppDatabase {
       CREATE TABLE ${DraftLocalDataSource.publishKeysTable} (
         draft_id     TEXT PRIMARY KEY NOT NULL REFERENCES ${DraftLocalDataSource.table} (id) ON DELETE CASCADE,
         publish_key  TEXT NOT NULL
+      )
+      ''',
+    ],
+    // v3: quantity. The drafts of earlier versions were for one item.
+    ['ALTER TABLE ${DraftLocalDataSource.table} ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1)'],
+    // v4: the wilaya, the sizes and colors; whose draft it is, and what the
+    // account knows of it. `owner` stays empty for the drafts already here
+    // until somebody signs in; `synced_at` is the `updated_at` the account
+    // has. Deleted drafts are remembered until the account was told.
+    [
+      'ALTER TABLE ${DraftLocalDataSource.table} ADD COLUMN wilaya_id TEXT',
+      "ALTER TABLE ${DraftLocalDataSource.table} ADD COLUMN variants TEXT NOT NULL DEFAULT '[]'",
+      'ALTER TABLE ${DraftLocalDataSource.table} ADD COLUMN owner INTEGER',
+      'ALTER TABLE ${DraftLocalDataSource.table} ADD COLUMN synced_at INTEGER',
+      '''
+      CREATE TABLE ${DraftLocalDataSource.deletionsTable} (
+        owner     INTEGER NOT NULL,
+        draft_id  TEXT NOT NULL,
+        PRIMARY KEY (owner, draft_id)
       )
       ''',
     ],

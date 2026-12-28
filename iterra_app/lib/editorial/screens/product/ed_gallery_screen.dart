@@ -11,10 +11,12 @@ import '../../design/ed_palette.dart';
 import '../../design/ed_theme.dart';
 import '../../widgets/ed_buttons.dart';
 import '../../widgets/ed_photo.dart';
+import '../../widgets/ed_zoom.dart';
 import '../../../core/utils/bidi_text.dart';
 import '../../../core/utils/share_link.dart';
 
-/// Full-screen photographs on black: swipe between them, pinch to zoom.
+/// Full-screen photographs on black: swipe between them, pinch or tap twice
+/// to zoom, swipe down to close. While a photo is zoomed the others wait.
 class EdGalleryScreen extends StatefulWidget {
   const EdGalleryScreen({super.key, required this.listingId, this.initialIndex = 0});
   final String listingId;
@@ -26,6 +28,7 @@ class EdGalleryScreen extends StatefulWidget {
 
 class _EdGalleryScreenState extends State<EdGalleryScreen> {
   late int _index = widget.initialIndex;
+  bool _zoomed = false;
   late final PageController _pages = PageController(initialPage: widget.initialIndex);
 
   @override
@@ -64,14 +67,15 @@ class _EdGalleryScreenState extends State<EdGalleryScreen> {
             child: PageView.builder(
               controller: _pages,
               itemCount: count,
+              physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
               onPageChanged: (i) => setState(() => _index = i),
-              itemBuilder: (_, i) => InteractiveViewer(
-                minScale: 1,
-                maxScale: 4,
+              itemBuilder: (_, i) => EdZoomable(
+                onZoomed: (zoomed) => setState(() => _zoomed = zoomed),
+                onDismiss: () => Navigator.of(context).maybePop(),
                 child: Center(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: EdPhoto(listing: l, index: i, aspectRatio: 4 / 5, radius: 28, fit: BoxFit.contain, showStatus: false, semanticLabel: '$title, ${s.photoOf(i + 1, count)}'),
+                    child: EdPhoto(listing: l, index: i, aspectRatio: 4 / 5, radius: 28, fit: BoxFit.contain, showStatus: false, pixels: edZoomPixels(context), semanticLabel: '$title, ${s.photoOf(i + 1, count)}'),
                   ),
                 ),
               ),

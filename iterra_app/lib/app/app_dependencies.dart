@@ -12,6 +12,7 @@ import 'theme/app_design.dart';
 import '../data/remote/listing_api_service.dart';
 import '../data/repositories/activity_repository.dart';
 import '../data/repositories/conversation_repository.dart';
+import '../data/repositories/draft_sync.dart';
 import '../data/repositories/listing_repository.dart';
 import '../data/repositories/reference_repository.dart';
 import '../data/repositories/user_repository.dart';
@@ -19,6 +20,8 @@ import '../features/account/live_activity_controllers.dart';
 import '../features/handover/presentation/controllers/handover_controller.dart';
 import '../features/handover/presentation/controllers/live_handover_controller.dart';
 import '../features/handover/presentation/controllers/review_controller.dart';
+import '../features/discovery/picks_controller.dart';
+import '../features/discovery/taste_log.dart';
 import '../features/home/presentation/controllers/home_controller.dart';
 import '../features/listings/logic/listing_cubit.dart';
 import '../features/messages/presentation/controllers/conversations_controller.dart';
@@ -110,7 +113,7 @@ class _AppDependenciesState extends State<AppDependencies> {
   // Controllers (presentation state).
   late final settings = widget.settings ?? AppSettingsController(design: widget.design);
   late final SessionController session = switch (live) {
-    final live? => LiveSessionController(live.api, live.client, live.ids, accounts: live.accounts),
+    final live? => LiveSessionController(live.api, live.client, live.ids, accounts: live.accounts, google: live.google),
     null => widget.session ?? SessionController(),
   };
   late final home = live == null ? HomeController() : HomeController(loadTime: Duration.zero, recentlyViewed: const []);
@@ -121,7 +124,11 @@ class _AppDependenciesState extends State<AppDependencies> {
   };
   late final search = ListingSearchController(listings, activity);
   late final sell = SellController(listings, activity,
-      publisher: listingCubit.publish, draftStore: drafts, photos: photos, wilayaId: live == null ? null : () => session.wilayaId);
+      publisher: listingCubit.publish,
+      draftStore: drafts,
+      photos: photos,
+      wilayaId: live == null ? null : () => session.wilayaId,
+      draftSync: switch (live) { final live? => DraftSync(live.api, drafts), null => null });
   late final ConversationsController deals = switch (live) {
     final live? => LiveConversationsController(conversationsRepo, listings, activity,
         api: live.api,
@@ -153,6 +160,8 @@ class _AppDependenciesState extends State<AppDependencies> {
     final live? => LiveReportsController(live.api, live.ids, live.failures),
     null => ReportsController(),
   };
+  late final picks = PicksController(listings, live?.api);
+  late final TasteLog? taste = switch (live) { final live? => TasteLog(live.api), null => null };
   late final LiveSync? sync = switch (live) {
     final live? => LiveSync(
         backend: live,
@@ -169,6 +178,9 @@ class _AppDependenciesState extends State<AppDependencies> {
         search: search,
         home: home,
         handover: handover as LiveHandoverController,
+        sell: sell,
+        picks: picks,
+        taste: taste!,
       ),
     null => null,
   };
@@ -187,7 +199,10 @@ class _AppDependenciesState extends State<AppDependencies> {
   }
 
   void _resumeUploads() {
-    if (settings.isOnline) sell.resume();
+    if (!settings.isOnline) return;
+    sell
+      ..resume()
+      ..syncDrafts();
   }
 
   void _syncMyName() => users.renameMe(session.displayName);
@@ -195,10 +210,11 @@ class _AppDependenciesState extends State<AppDependencies> {
   @override
   void dispose() {
     sync?.dispose();
+    taste?.dispose();
     settings.removeListener(_resumeUploads);
     session.removeListener(_syncMyName);
     for (final c in <ChangeNotifier>[
-      home, favorites, search, sell, handover, deals, transactions, review, notifications, reports, listings, users,
+      home, favorites, search, sell, handover, deals, transactions, review, notifications, reports, picks, listings, users,
       if (widget.settings == null) settings,
       if (widget.session == null || live != null) session,
     ]) {
@@ -223,6 +239,9 @@ class _AppDependenciesState extends State<AppDependencies> {
         Provider.value(value: live == null ? AppMode.demo : AppMode.live),
         Provider<LiveBackend?>.value(value: live),
         Provider<LiveSync?>.value(value: sync),
+        Provider<TasteLog?>.value(value: taste),
+        ChangeNotifierProvider.value(value: picks),
+        if (live case final live?) ChangeNotifierProvider.value(value: live.phone),
         Provider<PhotoServices?>.value(value: photos),
         Provider.value(value: reference),
         ChangeNotifierProvider.value(value: users),

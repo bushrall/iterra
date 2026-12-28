@@ -27,7 +27,7 @@ extension SettingsStrings on AppStrings {
   String get notifRowOn => t('Offers, handovers, saved searches', 'Offres, remises, recherches', 'العروض، التسليم، البحث');
   String get notifRowOff => t('Off on this phone', 'Désactivées', 'متوقفة');
   String get privacyRow => t('Privacy', 'Confidentialité', 'الخصوصية');
-  String get privacyRowSub => t('Location shown as district', 'Lieu affiché par quartier', 'الموقع حسب الحي');
+  String get privacyRowSub => t('Only your wilaya is shown', 'Seule ta wilaya est affichée', 'تظهر ولايتك فقط');
   String get blockedPeople => t('Blocked people', 'Personnes bloquées', 'الأشخاص المحظورون');
   String blockedCount(int n) => '$n ${n == 1 ? t('person', 'personne', 'شخص') : t('people', 'personnes', 'أشخاص')}';
   String get appearance => t('Appearance', 'Apparence', 'المظهر');

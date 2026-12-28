@@ -14,6 +14,7 @@ import '../../../data/repositories/reference_repository.dart';
 import '../../../data/repositories/user_repository.dart';
 import '../../../features/sell/domain/sell_form_config.dart';
 import '../../../features/sell/presentation/controllers/sell_controller.dart';
+import '../../../features/sell/presentation/widgets/category_fields.dart';
 import '../../../features/sell/presentation/widgets/photo_strip.dart';
 import '../../../features/settings/presentation/controllers/app_settings_controller.dart';
 import '../../../shared/widgets/buttons/app_button.dart';
@@ -28,11 +29,15 @@ import '../../design/ed_theme.dart';
 import '../../design/ed_tokens.dart';
 import '../../widgets/ed_buttons.dart';
 import '../../widgets/ed_layout.dart';
+import '../../widgets/ed_page.dart';
+import '../../widgets/ed_stock.dart';
+import '../../widgets/ed_variants.dart';
+import '../../widgets/ed_wilaya_row.dart';
 import '../../widgets/ed_text.dart';
 import '../../../app/app_mode.dart';
 
 /// Sell form as a numbered editorial page (01 photos · 02 details ·
-/// 03 condition · 04 description · 05 price) instead of an administrative
+/// 03 condition · 04 description · 05 quantity · 06 price) instead of an administrative
 /// form. Same draft, fields per category, validation, autosave label, draft
 /// saving, leave confirmation and publish flow as the original form.
 class EdSellFormScreen extends StatefulWidget {
@@ -42,14 +47,17 @@ class EdSellFormScreen extends StatefulWidget {
   State<EdSellFormScreen> createState() => _EdSellFormScreenState();
 }
 
-class _EdSellFormScreenState extends State<EdSellFormScreen> {
+class _EdSellFormScreenState extends State<EdSellFormScreen> with WidgetsBindingObserver {
   final _form = GlobalKey<FormState>();
   late final ListingDraft _draft;
   late final TextEditingController _title;
   late final TextEditingController _description;
   late final TextEditingController _price;
-  final Map<String, TextEditingController> _fields = {};
+  late final TextEditingController _quantity;
   bool _photoError = false;
+
+  /// Photos of this draft that are on another phone.
+  late final int _elsewhere;
 
   @override
   void initState() {
@@ -57,22 +65,27 @@ class _EdSellFormScreenState extends State<EdSellFormScreen> {
     final sell = context.read<SellController>();
     if (sell.draft == null) sell.startDraft('clothing');
     _draft = sell.draft!;
+    _elsewhere = sell.photosElsewhere;
     _title = TextEditingController(text: _draft.title);
     _description = TextEditingController(text: _draft.description);
     _price = TextEditingController(text: _draft.price);
-    for (final f in SellFormConfig.fieldsFor(_draft.categoryId).where((f) => f.type == SellFieldType.text)) {
-      _fields[f.key] = TextEditingController(text: _draft.fieldValues[f.key] ?? '');
-    }
+    _quantity = TextEditingController(text: _draft.quantity);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  /// The app may be closed from the background without a word.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) context.read<SellController>().autosaveNow();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _title.dispose();
     _description.dispose();
     _price.dispose();
-    for (final c in _fields.values) {
-      c.dispose();
-    }
+    _quantity.dispose();
     super.dispose();
   }
 
@@ -106,8 +119,15 @@ class _EdSellFormScreenState extends State<EdSellFormScreen> {
 
   Future<void> _onBack() async {
     final s = context.stringsNow;
-    final keep = await showConfirmSheet(context, title: s.leaveTitle, message: s.leaveBody, confirmLabel: s.saveDraft, cancelLabel: s.discard, destructive: false);
-    if (!mounted) return;
+    final sell = context.read<SellController>();
+    // Opened and left as it was: nothing to ask.
+    if (!sell.hasChanges && context.isLive) {
+      sell.discardDraft();
+      return context.pop();
+    }
+    final keep = await showDecisionSheet(context, title: s.leaveTitle, message: context.isLive ? s.leaveBodyAccount : s.leaveBody, confirmLabel: s.saveDraft, cancelLabel: s.discard, destructive: false);
+    // Closed without a choice: still writing.
+    if (!mounted || keep == null) return;
     if (keep) {
       _saveDraft();
     } else {
@@ -125,7 +145,11 @@ class _EdSellFormScreenState extends State<EdSellFormScreen> {
     final ref = context.read<ReferenceRepository>();
     final d = _draft;
     final cat = ref.category(d.categoryId);
-    final fields = SellFormConfig.fieldsFor(d.categoryId);
+    final details = SellFormConfig.detailsOf(d);
+    final variantKeys = {
+      if (d.variants.any((v) => v.size.isNotEmpty)) 'size',
+      if (d.variants.any((v) => v.color.isNotEmpty)) 'color',
+    };
     final (low, high) = SellFormConfig.typicalRange(d.categoryId);
     final tooHigh = d.priceValue > 0 && SellFormConfig.isTooHigh(d.categoryId, d.priceValue);
     final v = Validators(s);
@@ -184,6 +208,10 @@ class _EdSellFormScreenState extends State<EdSellFormScreen> {
                     Text('${d.photos.length}/${SellFormConfig.maxPhotos}', style: ed.t.priceLarge.copyWith(fontSize: 26)),
                   ]),
                   const SizedBox(height: EdSpace.md),
+                  if (d.photos.isEmpty && _elsewhere > 0) ...[
+                    EdNotice(tone: EdTone.info, icon: AppIcons.camera, title: s.photosElsewhere(_elsewhere)),
+                    const SizedBox(height: EdSpace.md),
+                  ],
                   PhotoStrip(draft: d, error: _photoError),
                   const SizedBox(height: EdSpace.sm),
                   if (_photoError)
@@ -215,30 +243,8 @@ class _EdSellFormScreenState extends State<EdSellFormScreen> {
                     textInputAction: TextInputAction.next,
                     validator: (x) => v.required(x) ?? ((x ?? '').trim().length < 4 ? s.errTitleShort : null),
                   ),
-                  for (final f in fields) ...[
-                    const SizedBox(height: EdSpace.lg),
-                    if (f.type == SellFieldType.chips) ...[
-                      Text(ed.upper(context.loc(f.label)), style: ed.t.label.copyWith(color: ed.c.ink3)),
-                      const SizedBox(height: EdSpace.sm),
-                      Wrap(spacing: 6, runSpacing: 6, children: [
-                        for (var i = 0; i < f.options.length; i++)
-                          EdChip(
-                            label: '${context.loc(f.options[i])}${f.optionSuffix ?? ''}',
-                            selected: (d.chipValues[f.key] ?? SellFormConfig.defaultChipIndex) == i,
-                            onTap: () => sell.setChip(f.key, i),
-                          ),
-                      ]),
-                    ] else
-                      AppTextField(
-                        label: context.loc(f.label),
-                        controller: _fields[f.key],
-                        placeholder: f.placeholder,
-                        suffixText: f.suffix,
-                        keyboardType: f.suffix == '%' ? TextInputType.number : null,
-                        onChanged: (x) => sell.setField(f.key, x),
-                        textInputAction: TextInputAction.next,
-                      ),
-                  ],
+                  const SizedBox(height: EdSpace.lg),
+                  CategoryFields(categoryId: d.categoryId, details: details, onChanged: sell.setDetails, isNew: true, hidden: d.variants.isEmpty ? const {} : variantKeys),
                   // 03 condition
                   section('03', s.edCondition),
                   for (final cond in ItemCondition.values) _ConditionWord(condition: cond, selected: d.condition == cond, onTap: () => sell.setCondition(cond)),
@@ -252,8 +258,22 @@ class _EdSellFormScreenState extends State<EdSellFormScreen> {
                     minLines: 4,
                     onChanged: sell.setDescription,
                   ),
-                  // 05 price
-                  section('05', s.price),
+                  // 05 quantity
+                  section('05', s.quantityTitle),
+                  EdVariantEditor(
+                    categoryId: d.categoryId,
+                    sectionId: details.subcategoryId,
+                    details: details.values,
+                    variants: d.variants,
+                    onChanged: sell.setVariants,
+                    single: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      EdQuantityField(controller: _quantity, label: s.quantity, max: ListingDraft.maxQuantity, onChanged: sell.setQuantity),
+                      const SizedBox(height: EdSpace.sm),
+                      Text(s.quantityHint, style: ed.t.small.copyWith(color: ed.c.ink3)),
+                    ]),
+                  ),
+                  // 06 price
+                  section('06', s.price),
                   TextFormField(
                     controller: _price,
                     keyboardType: TextInputType.number,
@@ -280,6 +300,10 @@ class _EdSellFormScreenState extends State<EdSellFormScreen> {
                       floatingLabelBehavior: FloatingLabelBehavior.never,
                     ),
                   ),
+                  if (d.units > 1) ...[
+                    const SizedBox(height: EdSpace.sm),
+                    Text(s.priceOfOne, style: ed.t.small.copyWith(color: ed.c.ink3)),
+                  ],
                   const SizedBox(height: EdSpace.md),
                   // Typical prices are only known for the demo catalogue.
                   if (!context.isLive) Row(children: [
@@ -288,18 +312,21 @@ class _EdSellFormScreenState extends State<EdSellFormScreen> {
                   ]),
                   const SizedBox(height: EdSpace.lg),
                   _SwitchRow(title: s.openToOffers, subtitle: s.openToOffersBody, value: d.openToOffers, onChanged: sell.toggleOffers),
-                  Container(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    decoration: BoxDecoration(border: Border(top: BorderSide(color: ed.c.line))),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(s.meetingArea, style: ed.t.lead.copyWith(fontWeight: FontWeight.w500)),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${context.isLive ? '' : '${s.myDistrict}, '}${context.loc(ref.wilaya(context.read<UserRepository>().me.wilayaId).name)} · ${s.exactSpotOnly}',
-                        style: ed.t.small.copyWith(color: ed.c.ink3),
-                      ),
-                    ]),
-                  ),
+                  if (context.isLive)
+                    EdWilayaRow(wilayaId: d.wilayaId ?? context.read<UserRepository>().me.wilayaId, onChanged: sell.setWilaya)
+                  else
+                    Container(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      decoration: BoxDecoration(border: Border(top: BorderSide(color: ed.c.line))),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(s.meetingArea, style: ed.t.lead.copyWith(fontWeight: FontWeight.w500)),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${s.myDistrict}, ${context.loc(ref.wilaya(context.read<UserRepository>().me.wilayaId).name)} · ${s.exactSpotOnly}',
+                          style: ed.t.small.copyWith(color: ed.c.ink3),
+                        ),
+                      ]),
+                    ),
                 ]),
               ),
             ),

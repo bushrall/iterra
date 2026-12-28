@@ -19,6 +19,13 @@ Every variable is explained in `iterra_backend/.env.example`. The ones to set:
 | `ITERRA_REQUIRE_EXTERNAL_DATABASE` | `false` | `false` | `true` |
 | `ITERRA_CLOUDINARY_CLOUD_NAME`, `_API_KEY`, `_API_SECRET` | your own, or empty (uploads answer 503) | a local stand-in | **secret** |
 | `ITERRA_FIREBASE_SERVICE_ACCOUNT_JSON` | empty: notifications stay inside the app | empty | **secret**, needed for push |
+| `ITERRA_EMAIL_PROVIDER`, `ITERRA_EMAIL_FROM` | empty: no e-mail codes | a mailbox inside the tests | `brevo` and the verified sender. Set the provider only once the new APK is given out |
+| `ITERRA_BREVO_API_KEY` | empty | empty | **secret** |
+| `ITERRA_GOOGLE_CLIENT_IDS` | empty: no Google button | a test value | the OAuth client ID of type Web application (public) |
+| `ITERRA_OWNER_EMAIL` | empty: the first moderator | set by the tests | the address of the owner's account, confirmed |
+| `ITERRA_MODERATOR_EMAILS` | empty: nobody | set by the tests | optional helpers, separated by commas. They cannot suspend, answer appeals or read the log |
+| `ITERRA_RECOMMENDATION_WEIGHTS`, `ITERRA_SIMILARITY_WEIGHTS` | empty: the values in the code | empty | optional, JSON |
+| `ITERRA_FEW_LEFT_MAX` | `5`: from 2 to 5 units buyers read "Only a few left" | `5` | optional |
 | `ITERRA_BACKGROUND_WORKER` | `true` | `false` | `true` |
 | `ITERRA_CORS_ORIGINS` | empty | empty | empty: only a web page would need it |
 

@@ -91,6 +91,10 @@ class _OfferSheetState extends State<_OfferSheet> {
           textAlign: TextAlign.center,
           style: t.caption,
         ),
+        if (l.isMultiple) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Text(s.offerPerUnit, textAlign: TextAlign.center, style: t.caption),
+        ],
         const SizedBox(height: AppSpacing.lg),
         ChipWrap(alignment: WrapAlignment.center, children: [
           for (final k in const [.85, .9, .95, 1.0])

@@ -219,3 +219,11 @@ def test_rows_written_with_escaped_unicode_still_read_back(client, db_path, vali
     con.close()
     item = client.get("/listings").json()["items"][0]
     assert item["attributes"][0]["label"]["ar"] == "المقاس"
+
+
+@pytest.mark.parametrize("text, weights", [("", {}), (" ", {}), ("{}", {}), ('{"near": 1.2}', {"near": 1.2})])
+def test_weights_left_empty_change_nothing(monkeypatch, text, weights):
+    monkeypatch.setenv("ITERRA_RECOMMENDATION_WEIGHTS", text)
+    monkeypatch.setenv("ITERRA_SIMILARITY_WEIGHTS", text)
+    settings = Settings(_env_file=None)
+    assert settings.recommendation_weights == settings.similarity_weights == weights

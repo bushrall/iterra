@@ -11,8 +11,11 @@ import '../../../data/models/listing.dart';
 import '../../../data/models/reference_data.dart';
 import '../../../data/remote/api_exception.dart';
 import '../../../data/remote/listing_dto.dart';
+import '../../../data/reference/category_catalog.dart';
 import '../../../data/repositories/listing_repository.dart';
+import '../../../data/repositories/reference_repository.dart';
 import '../../../data/repositories/user_repository.dart';
+import '../../../features/sell/presentation/widgets/category_fields.dart';
 import '../../../shared/widgets/dialogs/app_bottom_sheet.dart';
 import '../../../shared/widgets/feedback/app_toast.dart';
 import '../../../shared/widgets/feedback/not_found_view.dart';
@@ -23,6 +26,7 @@ import '../../design/ed_tokens.dart';
 import '../../widgets/ed_buttons.dart';
 import '../../widgets/ed_layout.dart';
 import '../../widgets/ed_page.dart';
+import '../../widgets/ed_wilaya_row.dart';
 
 /// Changes or removes one of my listings. The backend checks that it is
 /// mine and still for sale; people who saved it hear about a lower price.
@@ -56,6 +60,9 @@ class _EditFormState extends State<_EditForm> {
   late final _price = TextEditingController(text: '${_was.price}');
   late ItemCondition _condition = _was.condition;
   late bool _offers = _was.openToOffers;
+  late String _wilayaId = _was.wilayaId;
+  late final _wasDetails = CategoryCatalog.read(_was.categoryId, _was.attributes);
+  late CategoryDetails _details = _wasDetails;
   bool _busy = false;
   String? _error;
 
@@ -91,7 +98,10 @@ class _EditFormState extends State<_EditForm> {
       if (_description.text.trim() != _was.description.en) 'description': _description.text.trim(),
       if (price != _was.price) 'price': price,
       if (_condition != _was.condition) 'condition': ListingDto.conditionToJson(_condition),
+      if (_wilayaId != _was.wilayaId) 'wilaya_id': _wilayaId,
       if (_offers != _was.openToOffers) 'open_to_offers': _offers,
+      // Untouched details stay exactly as they are stored.
+      if (!_details.sameAs(_wasDetails)) 'attributes': ListingDto.attributesToJson(CategoryCatalog.write(_was.categoryId, _details)),
     };
     if (changes.isEmpty) return context.pop();
     _run((listings) => listings.update(_was.id, changes), () {
@@ -136,6 +146,12 @@ class _EditFormState extends State<_EditForm> {
             ),
             const SizedBox(height: EdSpace.lg),
             AppTextField(label: s.description, controller: _description, maxLines: 8, minLines: 4, maxLength: 2000),
+            EdSectionLabel(context.loc(context.read<ReferenceRepository>().category(_was.categoryId).label)),
+            CategoryFields(categoryId: _was.categoryId, details: _details, onChanged: (d) => setState(() => _details = d), isNew: false, hidden: {
+              // The stock page has them.
+              if (_was.variants.any((v) => v.choice.size != null)) 'size',
+              if (_was.variants.any((v) => v.choice.color != null)) 'color',
+            }),
           ]),
         ),
         EdSectionLabel(s.condition),
@@ -150,8 +166,9 @@ class _EditFormState extends State<_EditForm> {
           onTap: () => setState(() => _offers = !_offers),
           divider: false,
         ),
+        EdWilayaRow(wilayaId: _wilayaId, onChanged: (id) => setState(() => _wilayaId = id)),
         if (_error != null) Semantics(liveRegion: true, child: Text(_error!, style: ed.t.small.copyWith(color: ed.c.error))),
-        EdActions(children: [EdButton(label: s.removeListing, icon: AppIcons.trash, style: EdButtonStyle.ghost, expand: true, onPressed: _busy ? null : _remove)]),
+        EdActions(children: [EdButton(label: s.removeListing, icon: AppIcons.trash, style: EdButtonStyle.danger, expand: true, onPressed: _busy ? null : _remove)]),
       ],
     );
   }

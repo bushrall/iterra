@@ -9,6 +9,7 @@ import '../../../../data/mock/mock_activity.dart';
 import '../../../../data/mock/mock_conversations.dart';
 import '../../../../data/mock/mock_photos.dart';
 import '../../../../data/models/conversation.dart';
+import '../../../../data/models/variant.dart';
 import '../../../../data/models/listing.dart';
 import '../../../../data/models/reservation.dart';
 import '../../../../data/photos/photo_issue.dart';
@@ -19,7 +20,7 @@ import '../../../../data/repositories/listing_repository.dart';
 import '../../domain/chat_texts.dart';
 import '../../domain/meeting_slots.dart';
 
-enum InboxTab { buying, selling, offers }
+enum InboxTab { buying, selling, offers, flagged }
 
 /// Messages and deals: conversations, structured offers, reservations,
 /// meetings and blocking. The other person is simulated with short timers
@@ -62,6 +63,12 @@ class ConversationsController extends ChangeNotifier {
   /// True while the first load of conversation [id] is running.
   bool isLoading(String id) => false;
 
+  /// True once conversation [id] could not be read and shows nothing of it.
+  bool loadFailed(String id) => false;
+
+  /// Reads conversation [id] again after a failure.
+  Future<void> watchAgain(String id) async {}
+
   /// True while an action on the deal in [id] is waiting for its answer.
   bool isBusy(String id) => false;
 
@@ -95,21 +102,74 @@ class ConversationsController extends ChangeNotifier {
   Future<bool> declineMeeting(String id, MeetingMessage m) async => false;
   Future<bool> suggestMeetingAt(String id, String place, DateTime at) async => false;
 
+  /// The buyer asked for the item and the seller has not answered yet. In
+  /// the demo the simulated seller agrees after a moment.
+  bool isRequested(String id) => false;
+
+  /// The seller's answer to the request in conversation [id].
+  Future<bool> answerReservation(String id, {required bool accept}) async => false;
+
+  /// Requests from buyers, to answer first, then confirmed, then past.
+  List<Reservation> get reservationRequests => const [];
+  int get requestsToAnswer => reservationRequests.where((r) => r.status == ReservationStatus.pending).length;
+
+  /// My own requests the sellers have not answered, and what is over.
+  List<Reservation> get pendingReservations => const [];
+  List<Reservation> get pastReservations => const [];
+  Future<void> refreshReservations() async {}
+
+  /// Changes a text of mine, for both people.
+  Future<bool> editMessage(String id, TextMessage message, String text) async => false;
+
+  /// Deletes a message from my phone only, or (mine only) for both people.
+  Future<bool> deleteMessage(String id, int messageId, {required bool forEveryone}) async => false;
+
+  /// Gives up on a message that could not be sent.
+  void discardMessage(String id, String clientId) {}
+
   /// Sends an offer from the offer sheet: the conversation id, or null when
   /// the offer was refused.
   Future<String?> submitOffer(Listing listing, int amount, {String? conversationId}) async =>
       sendOffer(listing, amount, conversationId: conversationId);
 
+  // ── my inbox ──
+  Future<bool> setPinned(String id, bool pinned) async {
+    _repo.byId(id)?.pinned = pinned;
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> setFlagged(String id, bool flagged) async {
+    _repo.byId(id)?.flagged = flagged;
+    notifyListeners();
+    return true;
+  }
+
+  /// Removes the conversation from my inbox; the other person keeps theirs.
+  Future<bool> deleteConversation(String id) async {
+    _repo.conversations.removeWhere((c) => c.id == id);
+    _repo.messages.remove(id);
+    notifyListeners();
+    return true;
+  }
+
   // ── conversations ──
-  List<Conversation> inbox(InboxTab tab) => _repo.conversations.where((c) {
+  /// Pinned conversations first, the others in the order of the repository.
+  List<Conversation> inbox(InboxTab tab) {
+    final all = _ofTab(tab);
+    return [...all.where((c) => c.pinned), ...all.where((c) => !c.pinned)];
+  }
+
+  List<Conversation> _ofTab(InboxTab tab) => _repo.conversations.where((c) {
         return switch (tab) {
           InboxTab.buying => c.role == ConversationRole.buying,
           InboxTab.selling => c.role == ConversationRole.selling,
           InboxTab.offers => c.state == DealState.offer || c.state == DealState.countered,
+          InboxTab.flagged => c.flagged,
         };
       }).toList();
 
-  int countFor(InboxTab tab) => inbox(tab).length;
+  int countFor(InboxTab tab) => _ofTab(tab).length;
   int get unreadTotal => _repo.conversations.fold(0, (a, c) => a + c.unread);
 
   Conversation conversation(String id) => _repo.byId(id) ?? _repo.conversations.first;
@@ -122,6 +182,20 @@ class ConversationsController extends ChangeNotifier {
 
   /// True once the item of the conversation has been handed over (sold).
   bool isClosed(String id) => _listings.maybeById(conversation(id).listingId)?.isSold ?? false;
+
+  /// My handover in this conversation is done. With several units the item
+  /// may still be for sale.
+  bool isCompleted(String id) => isClosed(id);
+
+  /// Units of the open reservation or request.
+  int quantityIn(String id) => 1;
+
+  /// The size and color a buyer looked at, by listing: proposed when they
+  /// reserve it.
+  final Map<String, int> chosenVariants = {};
+
+  /// Its size and color, when there was a choice.
+  VariantChoice? variantIn(String id) => null;
 
   /// 0 listed · 1 reserved · 2 handover · 3 done — feeds the status path.
   int stageOf(String id) => isClosed(id) ? 3 : meetingAgreed(id) ? 2 : hasReservation(id) ? 1 : 0;
@@ -273,7 +347,7 @@ class ConversationsController extends ChangeNotifier {
   }
 
   // ── reservation & meeting ──
-  Future<bool> requestReservation(String id) async {
+  Future<bool> requestReservation(String id, {int quantity = 1, int? variantId}) async {
     _push(id, const SystemNote(ChatTexts.reservationRequested));
     _later(() => _reserve(id, 24), factor: .8);
     return true;
@@ -336,7 +410,7 @@ class ConversationsController extends ChangeNotifier {
     _listings.setStatus(listingId, ListingStatus.active);
     if (r != null && _repo.byId(r.conversationId) != null) {
       for (final m in messages(r.conversationId)) {
-        if (m is ReservationMessage) m.cancelled = true;
+        if (m is ReservationMessage) m.status = ReservationStatus.cancelled;
         if (m is MeetingMessage && m.status != MeetingStatus.cancelled) m.status = MeetingStatus.cancelled;
       }
       _push(r.conversationId, const SystemNote(ChatTexts.reservationCancelled));

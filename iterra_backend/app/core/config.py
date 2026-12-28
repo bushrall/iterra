@@ -1,10 +1,12 @@
 """Application settings, read from environment variables or a .env file."""
 
+import json
 from functools import lru_cache
 from pathlib import Path
+from typing import Annotated, Literal
 
-from pydantic import AliasChoices, Field, SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import AliasChoices, Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # iterra_backend/ (the folder that holds app/). Relative SQLite paths and the
 # .env file are resolved from here, so the server does not depend on the
@@ -81,6 +83,63 @@ class Settings(BaseSettings):
     auth_rate_limit: int = Field(default=60, ge=0)
     auth_rate_window_seconds: int = Field(default=600, ge=1)
 
+    # Email address of the owner of the marketplace, who decides everything.
+    # Empty: the first address of the list below. An address counts only once
+    # its owner has verified it.
+    owner_email: str = Field(default="", repr=False)
+    # Email addresses of the moderators, separated by commas. They handle the
+    # reports, but cannot suspend or close an account, answer an appeal or read
+    # the whole history. Both empty: nobody can moderate.
+    moderator_emails: str = Field(default="", repr=False)
+
+    # ---- Email (verification and password reset codes) ----------------------
+    # `brevo`: Brevo's HTTPS API (works on Render's free plan, which blocks the
+    # SMTP ports). `smtp`: any SMTP server. Empty: no email is sent, new
+    # accounts are not asked to verify and "forgot password" answers 503.
+    email_provider: Literal["", "brevo", "smtp"] = ""
+    # The address the emails come from, verified with the provider.
+    email_from: str = ""
+    email_from_name: str = "Iterra"
+    brevo_api_key: SecretStr = SecretStr("")
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    # New accounts must verify their address before they publish, write or
+    # reserve. Applies only when email is configured.
+    require_verified_email: bool = True
+
+    # ---- Google sign-in ------------------------------------------------------
+    # OAuth client id(s) of type "Web application", separated by commas: the
+    # audience of the ID tokens the app sends. Not a secret. Empty: turned off.
+    google_client_ids: str = ""
+
+    # ---- Chat rules ----------------------------------------------------------
+    # How long a message can be edited, and deleted for everyone, after it was
+    # sent. 0: no limit.
+    message_edit_minutes: int = Field(default=60, ge=0)
+    message_delete_minutes: int = Field(default=24 * 60, ge=0)
+
+    # ---- Stock ---------------------------------------------------------------
+    # From two units up to this many, buyers read "only a few left".
+    few_left_max: int = Field(default=5, ge=1)
+
+    # ---- Recommendations -----------------------------------------------------
+    # Changes some weights, as JSON: {"near": 1.2, "fresh": 0.4}. The names and
+    # the usual values are in recommendation_service.py and similarity.py.
+    recommendation_weights: Annotated[dict[str, float], NoDecode] = Field(default_factory=dict)
+    similarity_weights: Annotated[dict[str, float], NoDecode] = Field(default_factory=dict)
+    # "People who liked this" is used only for what this many different people
+    # did, and only once this many people did something at all.
+    recommendation_min_people: int = Field(default=3, ge=2)
+    recommendation_min_community: int = Field(default=10, ge=2)
+
+    @field_validator("recommendation_weights", "similarity_weights", mode="before")
+    @classmethod
+    def _read_weights(cls, value: object) -> object:
+        """A variable left empty on the host changes nothing."""
+        return (json.loads(value) if value.strip() else {}) if isinstance(value, str) else value
+
     # ---- Push notifications (Firebase Cloud Messaging) ---------------------
     # The service account that may send messages: either the JSON itself or the
     # path of a secret file. Server only: it must never reach the app or Git.
@@ -103,6 +162,28 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def email_configured(self) -> bool:
+        if not self.email_from.strip():
+            return False
+        if self.email_provider == "brevo":
+            return bool(self.brevo_api_key.get_secret_value().strip())
+        return self.email_provider == "smtp" and bool(self.smtp_host.strip())
+
+    @property
+    def google_client_id_list(self) -> list[str]:
+        return [c.strip() for c in self.google_client_ids.split(",") if c.strip()]
+
+    @property
+    def moderator_email_list(self) -> list[str]:
+        """The owner first, then the moderators."""
+        everyone = [self.owner_email, *self.moderator_emails.split(",")]
+        return list(dict.fromkeys(e.strip().lower() for e in everyone if e.strip()))
+
+    @property
+    def owner_address(self) -> str | None:
+        return next(iter(self.moderator_email_list), None)
 
     @property
     def cloudinary_configured(self) -> bool:

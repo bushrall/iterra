@@ -50,6 +50,13 @@ dependencies:
   firebase_core: ^5.2.0
   firebase_messaging: ^17.1.0
   flutter_local_notifications: ^23.0.4
+  # "Continue with Google": asks for the ID token the backend verifies.
+  google_sign_in: ^7.2.0
+  # Plays the launch animation, which is a Lottie file (assets/splash).
+  lottie: ^3.8.2
+  # Encrypts the session token with a key of the Android Keystore.
+  flutter_secure_storage: ^11.2.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -76,6 +83,8 @@ flutter:
     # Product photographs of the mock catalogue (editorial design). Taken
     # from the Iterra HTML prototype (iterra-prototype/img).
     - assets/images/products/
+    # Launch animation (Lottie) and the still logo that stands in for it.
+    - assets/splash/
 
   # Font families are referenced by name only from lib/app/theme/app_typography.dart.
   fonts:

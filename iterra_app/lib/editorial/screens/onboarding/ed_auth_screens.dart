@@ -9,6 +9,7 @@ import '../../../core/icons/app_icons.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/validators.dart';
+import '../../../features/onboarding/presentation/controllers/live_session_controller.dart';
 import '../../../features/onboarding/presentation/controllers/session_controller.dart';
 import '../../../shared/widgets/feedback/app_toast.dart';
 import '../../../shared/widgets/inputs/app_text_field.dart';
@@ -19,9 +20,10 @@ import '../../widgets/ed_buttons.dart';
 import '../../widgets/ed_page.dart';
 import '../../widgets/ed_photo.dart';
 import '../../widgets/ed_text.dart';
+import '../moderation/ed_decisions_screen.dart';
+import 'ed_identity_screens.dart';
 import '../../../features/settings/presentation/controllers/app_settings_controller.dart';
 import '../../../core/utils/showcase_listings.dart';
-import '../../../app/live_backend.dart';
 import '../../../app/app_mode.dart';
 
 /// A thin strip of three catalogue photographs, the visual signature of
@@ -66,23 +68,14 @@ class _OrDivider extends StatelessWidget {
   }
 }
 
-/// Google sign-in needs an OAuth client that Iterra does not have yet, so
-/// only the demo shows it.
+/// Google, for the live app only when the server is set up for it.
 class _GoogleOption extends StatelessWidget {
   const _GoogleOption();
 
   @override
-  Widget build(BuildContext context) => context.isLive
-      ? const SizedBox.shrink()
-      : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const _OrDivider(),
-          EdButton(label: context.strings.continueGoogle, style: EdButtonStyle.outline, expand: true, onPressed: () => _google(context)),
-        ]);
-}
-
-void _google(BuildContext context) {
-  context.read<SessionController>().signInWithProvider();
-  context.go(Routes.languagePick);
+  Widget build(BuildContext context) => showsGoogle(context)
+      ? const Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [_OrDivider(), EdGoogleButton()])
+      : const SizedBox.shrink();
 }
 
 /// Log in with an e-mail and a password. The backend checks them and limits
@@ -122,6 +115,17 @@ class _EdLoginScreenState extends State<EdLoginScreen> {
     super.dispose();
   }
 
+  Future<void> _forgot() async {
+    final s = context.stringsNow;
+    if (!context.isLive) return AppToast.show(context, s.forgotSent, icon: AppIcons.check);
+    final session = context.read<SessionController>() as LiveSessionController;
+    await session.loadOptions();
+    if (!mounted) return;
+    session.options.emailCodes
+        ? unawaited(context.push(Routes.forgotPassword(_email.text.trim())))
+        : AppToast.show(context, s.forgotHelp, icon: AppIcons.info);
+  }
+
   Future<void> _submit() async {
     if (_submitting) return;
     final s = context.stringsNow;
@@ -140,7 +144,6 @@ class _EdLoginScreenState extends State<EdLoginScreen> {
     setState(() => _submitting = false);
     switch (result) {
       case LoginResult.success:
-        unawaited(context.read<LiveBackend?>()?.push.askPermission?.call());
         context.go(Routes.home);
       case LoginResult.unknownEmail:
         setState(() => _emailError = s.unknownEmail);
@@ -151,7 +154,9 @@ class _EdLoginScreenState extends State<EdLoginScreen> {
       case LoginResult.wrongCredentials:
         setState(() => _passwordError = s.wrongCredentials);
       case LoginResult.failed:
-        setState(() => _passwordError = session.lastError == null ? null : s.apiError(session.lastError!));
+        final error = session.lastError;
+        setState(() => _passwordError = error == null ? null : s.apiError(error));
+        if (error?.code == 'account_suspended') await showSuspendedSheet(context, error!);
     }
   }
 
@@ -195,7 +200,7 @@ class _EdLoginScreenState extends State<EdLoginScreen> {
         ),
         Align(
           alignment: AlignmentDirectional.centerEnd,
-          child: EdLabelButton(label: s.forgot, color: ed.c.ink3, onTap: () => AppToast.show(context, context.isLive ? s.forgotHelp : s.forgotSent, icon: context.isLive ? AppIcons.info : AppIcons.check)),
+          child: EdLabelButton(label: s.forgot, color: ed.c.ink3, onTap: _forgot),
         ),
         const SizedBox(height: EdSpace.sm),
         EdButton(label: _submitting ? s.loadingLabel : s.logInWithEmail, trailingIcon: _submitting ? null : AppIcons.arrow, expand: true, onPressed: _submitting ? null : _submit),
@@ -269,7 +274,7 @@ class _EdRegisterScreenState extends State<EdRegisterScreen> {
       if (created || error == null) return;
       error.code == 'email_taken' ? _emailError = s.emailTaken : _error = s.apiError(error);
     });
-    if (created) session.needsVerification ? context.push(Routes.verify) : context.go(Routes.languagePick);
+    if (created) session.needsVerification ? context.isLive ? context.go(Routes.verifyNew) : context.push(Routes.verify) : context.go(Routes.languagePick);
   }
 
   @override

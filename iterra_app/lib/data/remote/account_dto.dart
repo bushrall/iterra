@@ -77,6 +77,13 @@ class MeDto {
     required this.quietHours,
     required this.language,
     required this.json,
+    this.emailVerified = false,
+    this.mustVerifyEmail = false,
+    this.hasPassword = true,
+    this.googleLinked = false,
+    this.restrictedUntil,
+    this.isModerator = false,
+    this.isOwner = false,
   });
 
   factory MeDto.fromJson(Map<String, dynamic> json) => MeDto(
@@ -87,6 +94,16 @@ class MeDto {
         quietHours: json.read<bool>('quiet_hours'),
         language: json.read<String>('language'),
         json: json,
+        // Absent from an older backend, and from a profile saved by an
+        // older version of the app.
+        emailVerified: json.read<bool?>('email_verified') ?? false,
+        mustVerifyEmail: json.read<bool?>('must_verify_email') ?? false,
+        hasPassword: json.read<bool?>('has_password') ?? true,
+        googleLinked: json.read<bool?>('google_linked') ?? false,
+        restrictedUntil: json.dateOrNull('restricted_until'),
+        isModerator: json.read<bool?>('is_moderator') ?? false,
+        // Before there were roles, every moderator could decide everything.
+        isOwner: switch (json['role']) { null => json.read<bool?>('is_moderator') ?? false, final role => role == 'owner' },
       );
 
   final PublicUserDto profile;
@@ -101,17 +118,53 @@ class MeDto {
   /// The answer as received, kept on the phone so that the next launch
   /// shows the account before the server has answered.
   final Map<String, dynamic> json;
+
+  final bool emailVerified;
+
+  /// Publishing, writing and reserving wait for the verification.
+  final bool mustVerifyEmail;
+
+  /// False for an account that only signs in with Google.
+  final bool hasPassword;
+  final bool googleLinked;
+
+  /// Set while the moderators keep the account from publishing and writing.
+  final DateTime? restrictedUntil;
+  final bool isModerator;
+
+  /// Suspends and disables accounts, answers appeals, reads the log.
+  final bool isOwner;
 }
 
 /// Answer to a registration or a sign-in.
 class AuthResultDto {
-  const AuthResultDto({required this.token, required this.user});
+  const AuthResultDto({required this.token, required this.user, this.created = false});
 
-  factory AuthResultDto.fromJson(Map<String, dynamic> json) =>
-      AuthResultDto(token: json.read<String>('token'), user: MeDto.fromJson(json.object('user')));
+  factory AuthResultDto.fromJson(Map<String, dynamic> json) => AuthResultDto(
+        token: json.read<String>('token'),
+        user: MeDto.fromJson(json.object('user')),
+        created: json.read<bool?>('created') ?? false,
+      );
 
   final String token;
   final MeDto user;
+
+  /// Google sign-in: this call created the account.
+  final bool created;
+}
+
+/// Which ways to sign in the server offers.
+class AuthOptionsDto {
+  const AuthOptionsDto({this.emailCodes = false, this.googleClientId});
+
+  factory AuthOptionsDto.fromJson(Map<String, dynamic> json) =>
+      AuthOptionsDto(emailCodes: json.read<bool>('email_codes'), googleClientId: json.read<String?>('google_client_id'));
+
+  /// The server can send e-mails: verification and forgotten passwords.
+  final bool emailCodes;
+
+  /// Null: no Google sign-in.
+  final String? googleClientId;
 }
 
 /// Links the account numbers of the backend to the ids the screens use:

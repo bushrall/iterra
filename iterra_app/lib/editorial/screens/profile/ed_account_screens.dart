@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../../app/routes/route_names.dart';
 import '../../../core/icons/app_icons.dart';
 import '../../../core/l10n/app_strings.dart';
+import '../../../core/notifications/phone_notifications.dart';
 import '../../../core/utils/bidi_text.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../data/models/notification_item.dart';
@@ -24,9 +25,10 @@ import '../../design/ed_tokens.dart';
 import '../../widgets/ed_buttons.dart';
 import '../../widgets/ed_layout.dart';
 import '../../widgets/ed_page.dart';
+import '../../widgets/ed_phone_permission.dart';
 import '../../widgets/ed_photo.dart';
+import '../../widgets/ed_stock.dart';
 import '../../widgets/ed_text.dart';
-import '../../../app/live_backend.dart';
 import '../../../app/app_mode.dart';
 
 /// The ledger: every verified handover as a numbered line, with totals and
@@ -60,7 +62,7 @@ class EdTransactionsScreen extends StatelessWidget {
             final amount = Formatters.ltr('${r.sold ? '+' : '−'}${Formatters.amount(r.amount)}');
             return Pressable(
               onTap: () => context.push(Routes.product(l.id)),
-              semanticLabel: '${Formatters.catalogue(r.recordNo)}, ${context.loc(l.title)}, ${r.sold ? s.soldTo : s.boughtFrom} ${who.name}, $amount ${s.currency}',
+              semanticLabel: '${Formatters.catalogue(r.recordNo)}, ${edUnitsOf(context, context.loc(l.title), r.quantity, r.variant)}, ${r.sold ? s.soldTo : s.boughtFrom} ${who.name}, $amount ${s.currency}',
               scale: .99,
               child: Container(
                 padding: const EdgeInsets.symmetric(vertical: 14),
@@ -71,7 +73,7 @@ class EdTransactionsScreen extends StatelessWidget {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      ContentText(context.loc(l.title), style: ed.t.body.copyWith(color: ed.c.ink, fontWeight: FontWeight.w500), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ContentText(edUnitsOf(context, context.loc(l.title), r.quantity, r.variant), style: ed.t.body.copyWith(color: ed.c.ink, fontWeight: FontWeight.w500), maxLines: 1, overflow: TextOverflow.ellipsis),
                       const SizedBox(height: 2),
                       Row(children: [
                         Avatar(asset: who.avatar, name: who.name, size: 16),
@@ -145,7 +147,7 @@ class _Total extends StatelessWidget {
 class EdNotificationsScreen extends StatelessWidget {
   const EdNotificationsScreen({super.key});
 
-  static const _filters = <NotificationKind?>[null, NotificationKind.offer, NotificationKind.match, NotificationKind.drop, NotificationKind.handover];
+  static const _filters = <NotificationKind?>[null, NotificationKind.offer, NotificationKind.match, NotificationKind.reservation, NotificationKind.drop, NotificationKind.handover, NotificationKind.account];
 
   @override
   Widget build(BuildContext context) {
@@ -180,27 +182,33 @@ class EdNotificationsScreen extends StatelessWidget {
           ),
         ),
         SliverToBoxAdapter(child: EdPageHeader(kicker: s.edUnread(n.unreadCount), headline: s.notifications)),
-        if (!settings.notificationsAllowed)
+        if (context.isLive ? context.watch<PhoneNotifications>().permission == PhonePermission.denied || context.watch<PhoneNotifications>().permission == PhonePermission.notAsked : !settings.notificationsAllowed)
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(EdSpace.gutter, 0, EdSpace.gutter, EdSpace.lg),
-              child: EdNotice(
-                tone: EdTone.warning,
-                icon: AppIcons.bell,
-                title: s.notifOffTitle,
-                body: s.notifOffBody,
-                actions: [EdLabelButton(label: s.turnOn, underline: true, color: ed.c.isDark ? ed.c.ink : EdPalette.ink, onTap: () {
-                  settings.setNotificationsAllowed(true);
-                  context.read<LiveBackend?>()?.push.askPermission?.call();
-                })],
-              ),
+              child: context.isLive
+                  ? const EdPhonePermission()
+                  : EdNotice(
+                      tone: EdTone.warning,
+                      icon: AppIcons.bell,
+                      title: s.notifOffTitle,
+                      body: s.notifOffBody,
+                      actions: [
+                        EdLabelButton(
+                          label: s.turnOn,
+                          underline: true,
+                          color: ed.c.isDark ? ed.c.ink : EdPalette.ink,
+                          onTap: () => settings.setNotificationsAllowed(true),
+                        ),
+                      ],
+                    ),
             ),
           ),
         SliverToBoxAdapter(
           child: EdChipRow(children: [
             for (final k in _filters)
               // Search matches are not sent by the backend.
-              if (k != NotificationKind.match || !context.isLive)
+              if (context.isLive ? k != NotificationKind.match : k != NotificationKind.reservation && k != NotificationKind.account)
               EdChip(label: k == null ? s.all : NotificationsScreen.kindLabel(s, k), selected: n.filter == k, onTap: () => n.setFilter(k)),
           ]),
         ),
@@ -245,6 +253,7 @@ class _NotificationLine extends StatelessWidget {
       NotificationKind.drop => EdPalette.butter,
       NotificationKind.reservation => EdPalette.blush,
       NotificationKind.handover => EdPalette.stone,
+      NotificationKind.account => EdPalette.stone,
     };
     return Pressable(
       onTap: () => openNotification(context, item),

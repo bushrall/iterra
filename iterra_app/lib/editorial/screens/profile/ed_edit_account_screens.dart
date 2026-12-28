@@ -213,26 +213,29 @@ class _EdChangePasswordScreenState extends State<EdChangePasswordScreen> {
   Widget build(BuildContext context) {
     final s = context.strings;
     final v = Validators(s);
-    final busy = (context.watch<SessionController>() as LiveSessionController).busy;
+    final session = context.watch<SessionController>() as LiveSessionController;
+    final busy = session.busy;
+    final hasPassword = session.me?.hasPassword ?? true;
     return EdPage(
-      headline: s.changePassword,
+      headline: hasPassword ? s.changePassword : s.setPassword,
+      body: hasPassword ? null : s.setPasswordBody,
       children: [
         Form(
           key: _form,
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            PasswordField(
+            if (hasPassword) PasswordField(
               label: s.currentPassword,
               controller: _current,
               validator: v.required,
               errorText: _currentError,
               onChanged: (_) => setState(() => _currentError = null),
             ),
-            const SizedBox(height: EdSpace.lg),
+            if (hasPassword) const SizedBox(height: EdSpace.lg),
             PasswordField(label: s.newPassword, controller: _next, validator: v.password, onSubmitted: (_) => _save()),
           ]),
         ),
         if (_error != null) _FormError(_error!),
-        EdActions(children: [EdButton(label: busy ? s.saving : s.changePassword, expand: true, onPressed: busy ? null : _save)]),
+        EdActions(children: [EdButton(label: busy ? s.saving : (hasPassword ? s.changePassword : s.setPassword), expand: true, onPressed: busy ? null : _save)]),
       ],
     );
   }
@@ -258,8 +261,8 @@ class _EdDeleteAccountScreenState extends State<EdDeleteAccountScreen> {
 
   Future<void> _delete() async {
     final s = context.stringsNow;
-    if (_password.text.isEmpty) return setState(() => _error = s.errRequired);
     final session = _session(context);
+    if (_password.text.isEmpty && (session.me?.hasPassword ?? true)) return setState(() => _error = s.errRequired);
     final closed = await session.deleteAccount(_password.text);
     if (!mounted) return;
     if (closed) {
@@ -273,12 +276,15 @@ class _EdDeleteAccountScreenState extends State<EdDeleteAccountScreen> {
   @override
   Widget build(BuildContext context) {
     final s = context.strings;
-    final busy = (context.watch<SessionController>() as LiveSessionController).busy;
+    final session = context.watch<SessionController>() as LiveSessionController;
+    final busy = session.busy;
+    final hasPassword = session.me?.hasPassword ?? true;
     return EdPage(
       headline: s.deleteAccountQ,
-      body: s.deleteAccountLive,
+      body: hasPassword ? s.deleteAccountLive : '${s.deleteAccountLive} ${s.deleteWithGoogleBody}',
       children: [
-        PasswordField(
+        if (!hasPassword && _error != null) _FormError(_error!),
+        if (hasPassword) PasswordField(
           label: s.enterPasswordToDelete,
           controller: _password,
           errorText: _error,

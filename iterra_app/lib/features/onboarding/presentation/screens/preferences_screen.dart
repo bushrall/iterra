@@ -38,6 +38,7 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
       setState(() => _showCategoryError = true);
       return;
     }
+    session.confirmPreferences();
     context.push(Routes.notificationPermission);
   }
 

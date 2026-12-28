@@ -5,6 +5,9 @@ import '../../features/sell/domain/sell_form_config.dart';
 import '../models/listing.dart';
 import '../models/new_listing.dart';
 import '../models/reference_data.dart';
+import '../models/stock.dart';
+import '../models/variant.dart';
+import '../reference/category_catalog.dart';
 import 'account_dto.dart';
 
 /// JSON shape of a listing returned by the backend (`GET/POST /listings`).
@@ -27,6 +30,8 @@ class ListingDto {
     required this.createdAt,
     this.seller,
     this.favouriteCount = 0,
+    this.stock,
+    this.variants = const [],
   });
 
   factory ListingDto.fromJson(Map<String, dynamic> json) {
@@ -56,6 +61,8 @@ class ListingDto {
       // Absent from the answers of a backend without accounts (Sprint 1).
       seller: json['seller'] == null ? null : PublicUserDto.fromJson(field<Map<String, dynamic>>('seller')),
       favouriteCount: json['favourite_count'] as int? ?? 0,
+      stock: _stockFromJson(json),
+      variants: [for (final v in json['variants'] as List<dynamic>? ?? const []) _variantFromJson(v as Map<String, dynamic>)],
     );
   }
 
@@ -75,6 +82,51 @@ class ListingDto {
   final DateTime createdAt;
   final PublicUserDto? seller;
   final int favouriteCount;
+
+  /// Null from a backend that does not count units.
+  final ListingStock? stock;
+  final List<ListingVariant> variants;
+
+  static const _levels = {
+    'available': StockLevel.available,
+    'few_left': StockLevel.fewLeft,
+    'last_item': StockLevel.lastItem,
+    'reserved': StockLevel.reserved,
+    'sold_out': StockLevel.soldOut,
+    'removed': StockLevel.removed,
+  };
+
+  static ListingStock? _stockFromJson(Map<String, dynamic> json) {
+    if (json['available_quantity'] == null) return null;
+    final available = json['available_quantity'] as int;
+    return ListingStock(
+      initial: json['initial_quantity'] as int,
+      total: json['quantity'] as int,
+      available: available,
+      reserved: json['reserved_quantity'] as int,
+      sold: json['sold_quantity'] as int,
+      level: _levels[json['availability']] ?? (available > 0 ? StockLevel.available : StockLevel.soldOut),
+    );
+  }
+
+  static ListingVariant _variantFromJson(Map<String, dynamic> json) => ListingVariant(
+        id: json['id'] as int,
+        choice: choiceFromJson(json),
+        stock: _stockFromJson({...json, 'initial_quantity': json['quantity']})!,
+      );
+
+  /// `{"size": …, "color": …}`, each in three languages or null.
+  static VariantChoice choiceFromJson(Map<String, dynamic> json) {
+    LocalizedText? text(String key) => json[key] == null ? null : _textFromJson(json[key] as Map<String, dynamic>);
+    return VariantChoice(size: text('size'), color: text('color'));
+  }
+
+  static VariantChoice? choiceOrNull(Object? json) => json == null ? null : choiceFromJson(json as Map<String, dynamic>);
+
+  static Map<String, Object> choiceToJson(VariantChoice c) => {
+        if (c.size case final size?) 'size': _text(size),
+        if (c.color case final color?) 'color': _text(color),
+      };
 
   /// App-side id of a backend listing. The prefix keeps it apart from the
   /// mock listings ('l1'…) and from local drafts.
@@ -96,7 +148,7 @@ class ListingDto {
       catalogueNo: id,
       categoryId: categoryId,
       title: text,
-      subtitle: _subtitle(attributes) ?? condition.label,
+      subtitle: _subtitle([for (final a in attributes) if (!CategoryCatalog.isSection(categoryId, a)) a]) ?? condition.label,
       price: price,
       condition: condition,
       wilayaId: wilayaId,
@@ -111,6 +163,8 @@ class ListingDto {
       openToOffers: openToOffers,
       publishedAt: createdAt,
       savedCount: favouriteCount,
+      stock: stock,
+      variants: variants,
       // Only secure URLs are shown (the backend accepts nothing else).
       imageUrls: [for (final r in imageRefs) if (r.startsWith('https://')) r],
     );
@@ -169,6 +223,9 @@ class ListingDto {
         'seller_id': l.sellerId,
         'open_to_offers': l.openToOffers,
         'photo_count': l.photoCount,
+        // One unit is what the backend assumes, also one that knows no other.
+        if (l.quantity != 1 && l.variants.isEmpty) 'quantity': l.quantity,
+        if (l.variants.isNotEmpty) 'variants': [for (final v in l.variants) {...choiceToJson(v.choice), 'quantity': v.quantity}],
         if (l.imageRefs.isNotEmpty) 'image_refs': l.imageRefs,
         'attributes': attributesToJson(l.attributes),
       };

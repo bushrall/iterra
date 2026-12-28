@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../layout/pressable.dart';
 import '../../../app/theme/app_colors.dart';
 
 import 'package:flutter/semantics.dart';
@@ -17,7 +18,7 @@ abstract final class AppToast {
   static OverlayEntry? _entry;
   static Timer? _timer;
 
-  static void show(BuildContext context, String message, {AppIcons icon = AppIcons.check, Duration duration = AppMotion.toast, OverlayState? on}) {
+  static void show(BuildContext context, String message, {AppIcons icon = AppIcons.check, Duration duration = AppMotion.toast, OverlayState? on, String? actionLabel, VoidCallback? onAction}) {
     // [on]: for callers above the navigator, which find no overlay themselves.
     final overlay = on ?? Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) return;
@@ -28,7 +29,7 @@ abstract final class AppToast {
     _entry = OverlayEntry(
       builder: (_) => Theme(
         data: theme,
-        child: Directionality(textDirection: textDirection, child: _Toast(message: message, icon: icon, duration: duration)),
+        child: Directionality(textDirection: textDirection, child: _Toast(message: message, icon: icon, duration: duration, actionLabel: actionLabel, onAction: onAction)),
       ),
     );
     overlay.insert(_entry!);
@@ -44,10 +45,12 @@ abstract final class AppToast {
 }
 
 class _Toast extends StatefulWidget {
-  const _Toast({required this.message, required this.icon, required this.duration});
+  const _Toast({required this.message, required this.icon, required this.duration, this.actionLabel, this.onAction});
   final String message;
   final AppIcons icon;
   final Duration duration;
+  final String? actionLabel;
+  final VoidCallback? onAction;
 
   @override
   State<_Toast> createState() => _ToastState();
@@ -96,6 +99,20 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
                     child: Text(widget.message,
                         style: context.text.small.copyWith(color: AppOverlays.onDark, fontWeight: FontWeight.w600, fontSize: 13)),
                   ),
+                  if (widget.actionLabel case final label?)
+                    Pressable(
+                      semanticLabel: label,
+                      onTap: () {
+                        AppToast.dismiss();
+                        widget.onAction?.call();
+                      },
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+                        alignment: Alignment.center,
+                        padding: const EdgeInsetsDirectional.only(start: 12),
+                        child: Text(label, style: context.text.small.copyWith(color: c.toastAccent, fontWeight: FontWeight.w700, fontSize: 13)),
+                      ),
+                    ),
                 ]),
               ),
               PositionedDirectional(

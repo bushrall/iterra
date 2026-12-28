@@ -25,6 +25,7 @@ import '../../widgets/ed_buttons.dart';
 import '../../widgets/ed_layout.dart';
 import '../../widgets/ed_photo.dart';
 import '../../widgets/ed_products.dart';
+import '../../widgets/ed_zoom.dart';
 import '../../widgets/ed_text.dart';
 import '../../../shared/widgets/feedback/not_found_view.dart';
 import '../../../data/remote/api_exception.dart';
@@ -105,7 +106,11 @@ class _EdSellerScreenState extends State<EdSellerScreen> {
             padding: const EdgeInsets.fromLTRB(EdSpace.gutter, EdSpace.md, EdSpace.gutter, 0),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                ClipRRect(borderRadius: BorderRadius.circular(EdRadius.imageLarge), child: Avatar(asset: u.avatar, name: u.name, size: 132)),
+                EdAvatarButton(
+                  asset: u.avatar,
+                  name: u.name,
+                  child: ClipRRect(borderRadius: BorderRadius.circular(EdRadius.imageLarge), child: Avatar(asset: u.avatar, name: u.name, size: 132)),
+                ),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

@@ -1,10 +1,13 @@
+import 'variant.dart';
 import '../../core/l10n/localized_text.dart';
 import '../../core/utils/app_clock.dart';
+import 'reservation.dart';
 
 enum ConversationRole { buying, selling }
 
 /// Where the deal stands, shown as a label in the inbox.
-enum DealState { active, offer, countered, reserved, expired, blocked, completed }
+/// [requested]: the buyer asked for the item and the seller has not answered.
+enum DealState { active, offer, countered, requested, reserved, expired, blocked, completed }
 
 /// A chat thread about one listing.
 class Conversation {
@@ -17,6 +20,8 @@ class Conversation {
     required this.time,
     this.unread = 0,
     this.state = DealState.active,
+    this.pinned = false,
+    this.flagged = false,
   });
 
   final String id;
@@ -27,6 +32,10 @@ class Conversation {
   String time;
   int unread;
   DealState state;
+
+  /// How I organise my inbox; the other person never knows.
+  bool pinned;
+  bool flagged;
 }
 
 enum OfferStatus { pending, countered, accepted, declined, expired }
@@ -56,7 +65,17 @@ class SystemNote extends ChatMessage {
 }
 
 class TextMessage extends ChatMessage {
-  const TextMessage({required this.incoming, required this.text, required this.time, this.delivery = Delivery.sent, this.clientId});
+  const TextMessage({
+    required this.incoming,
+    required this.text,
+    required this.time,
+    this.delivery = Delivery.sent,
+    this.clientId,
+    this.serverId,
+    this.edited = false,
+    this.editableUntil,
+    this.deletableUntil,
+  });
   final bool incoming;
   final LocalizedText text;
   final String time;
@@ -64,6 +83,22 @@ class TextMessage extends ChatMessage {
 
   /// Set on a message that is not on the server yet (see [Delivery]).
   final String? clientId;
+
+  /// Number of the message on the backend, null before it arrived there.
+  final int? serverId;
+  final bool edited;
+
+  /// Until when its author may still change it, or delete it for everyone.
+  final DateTime? editableUntil;
+  final DateTime? deletableUntil;
+}
+
+/// What is left of a message its author deleted for everyone.
+class DeletedMessage extends ChatMessage {
+  const DeletedMessage({required this.incoming, required this.time, required this.serverId});
+  final bool incoming;
+  final String time;
+  final int serverId;
 }
 
 /// A structured offer: a document with a number, a status and a deadline.
@@ -99,19 +134,28 @@ class OfferMessage extends ChatMessage {
 }
 
 class ReservationMessage extends ChatMessage {
-  ReservationMessage({required this.until, this.cancelled = false, this.expired = false});
+  ReservationMessage({required this.until, this.status = ReservationStatus.confirmed, this.serverId, this.quantity = 1, this.price, this.variant});
 
-  /// When the hold ends.
+  final int quantity;
+  final VariantChoice? variant;
+
+  /// For all the units; null in the demo.
+  final int? price;
+
+  ReservationStatus status;
+
+  /// Number of the reservation on the backend; null in the demo.
+  final int? serverId;
+
+  /// Waiting for the seller: when the request lapses. Confirmed: when the
+  /// hold ends.
   final DateTime until;
 
   /// Hours left on the hold, counted from now.
   int get hoursLeft => AppClock.hoursUntil(until);
 
-  /// Set when the buyer cancels; the document stays in the history, dimmed.
-  bool cancelled;
-
-  /// The hold ended by itself. Such a reservation is also [cancelled].
-  final bool expired;
+  /// Over without a sale; the document stays in the history, dimmed.
+  bool get cancelled => status.isOver;
 }
 
 class MeetingMessage extends ChatMessage {
@@ -144,6 +188,8 @@ class PhotoMessage extends ChatMessage {
     this.url,
     this.delivery = Delivery.sent,
     this.clientId,
+    this.serverId,
+    this.deletableUntil,
   }) : assert(filePath != null || asset != null || url != null);
   final bool incoming;
   final String time;
@@ -152,6 +198,8 @@ class PhotoMessage extends ChatMessage {
   final String? url;
   final Delivery delivery;
   final String? clientId;
+  final int? serverId;
+  final DateTime? deletableUntil;
 }
 
 class BlockedNotice extends ChatMessage {

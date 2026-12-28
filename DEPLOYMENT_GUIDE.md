@@ -331,3 +331,100 @@ Nothing here has been done yet. Read the consequences first.
 5. **Manual Deploy → Deploy latest commit.** The log must show `Running upgrade 0001_initial_schema -> 0002_accounts_and_deals`.
 6. Open `/health/ready`, then `/listings?limit=1`.
 7. Install the new APK and follow the checklist in `docs/TESTING.md`.
+
+## 15. Updating the deployed server to the refinement version (24 December 2026)
+
+Follow this order.
+
+1. **Back up Supabase** (`pg_dump` with the Session pooler address).
+2. **Replace** `iterra_backend/` in the repository Render reads, and `render.yaml` at its root with the one supplied. The build and start commands do not change. Do not commit any `.env`.
+3. In Render, choose **Manual Deploy**. The start command runs `alembic upgrade head`, which applies the migration.
+4. Check `/health` and `/health/ready`, then sign in with an existing account.
+5. **Build and give out the new APK** (below).
+6. Add the optional services below in Render's **Environment** page. `ITERRA_EMAIL_PROVIDER` comes **last**, once people have the new APK, because the old one has no page to type a code in.
+
+Going back: redeploy the previous commit with the start command `uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'`, without `alembic upgrade head`, because the old code does not know the new migration. The new columns and tables do it no harm.
+
+### E-mail codes (Brevo)
+
+Render's free plan blocks the usual e-mail ports, so the backend uses Brevo's HTTPS service, which has a free plan of 300 e-mails a day.
+
+1. Create a Brevo account, verify a sender address, and create an API key.
+2. Set `ITERRA_BREVO_API_KEY` and `ITERRA_EMAIL_FROM` (the verified address).
+3. Set `ITERRA_EMAIL_PROVIDER` to `brevo`.
+
+Without it, new accounts are not asked for a code and "Forgot password" is not offered.
+
+### Google sign-in
+
+1. On the computer that builds the APK, get the SHA-1 of its debug key:
+   `keytool -list -v -keystore %USERPROFILE%\.android\debug.keystore -alias androiddebugkey -storepass android`
+2. In the Firebase console, under Project settings, Android app `dz.iterra.iterra`, add this SHA-1.
+3. Under Authentication, Sign-in method, enable Google. Copy the **Web client ID** it shows.
+4. Set `ITERRA_GOOGLE_CLIENT_IDS` to that Web client ID.
+
+The app gets this ID from the server, so it does not need to be built again. The button appears only once this is set. An APK built on another computer has another SHA-1, which must be added too.
+
+### Moderators
+
+Set `ITERRA_MODERATOR_EMAILS` to the addresses, separated by commas. Each one needs an Iterra account with a confirmed address, so e-mail codes or Google must be on.
+
+### Push notifications
+
+`ITERRA_FIREBASE_SERVICE_ACCOUNT_JSON`, as in the existing deployment guide. If it is already set, there is nothing to do.
+
+### Optional settings
+
+| Variable | Default |
+|---|---|
+| `ITERRA_MESSAGE_EDIT_MINUTES` | 60 |
+| `ITERRA_MESSAGE_DELETE_MINUTES` | 1440 (24 hours) |
+| `ITERRA_REQUIRE_VERIFIED_EMAIL` | true: new accounts confirm before they publish, write or reserve |
+| `ITERRA_EMAIL_FROM_NAME` | Iterra |
+
+### Building the APK
+
+A new APK is needed. In PowerShell, on the usual computer:
+
+```powershell
+cd iterra\iterra_app
+C:\src\flutter\bin\flutter.bat pub get
+.\scripts\build_deployed_apk.ps1 -ApiBaseUrl https://YOUR-RENDER-SERVICE.onrender.com -Mode release
+```
+
+- The result is in `build\deployed\`. Use `-Mode debug` for the same kind of APK as before.
+- If the release build stops on lint because of the Java version, add `-SkipLint`.
+- Built on the same computer as the current APK, it installs over it and keeps the session. Built on another one, the old app must be uninstalled first.
+- `google-services.json` does not change.
+
+## 16. Updating the deployed server to the quantity version (24 December 2026)
+
+No new service, no new secret. In this order:
+
+1. Back up the Supabase database (Database, Backups, or `pg_dump`).
+2. Deploy the backend. Migration `0004_stock` runs by itself at the start, as before (`alembic upgrade head`). If the server is still on an older version, the missing migrations run first, in order.
+3. Open `/health`, then a listing you know: `quantity` is 1 and its status is unchanged.
+4. Build and give out the new APK (same command as in section 15). `google-services.json` does not change.
+
+The APK already installed keeps working with the new server: it publishes and reserves one unit at a time. The new APK also works with the old server, without quantities. Deploy the server first all the same, because an old server refuses a listing with several units.
+
+The migration cannot be undone by `alembic downgrade`: go back with the backup.
+
+Optional setting: `ITERRA_FEW_LEFT_MAX` (default 5), the highest number of units shown as "Only a few left".
+
+## 17. Updating the deployed server to the master refinement version (24 December 2026)
+
+No new service and no new secret. In this order:
+
+1. Back up the Supabase database (Database, Backups, or `pg_dump`). Migration `0005` cannot be undone by `alembic downgrade`: go back with the backup.
+2. In Render, Environment, set `ITERRA_OWNER_EMAIL` to the address of your Iterra account. That account must have a confirmed address, so e-mail codes or Google sign-in must be on (section 15). Without this variable the first address of `ITERRA_MODERATOR_EMAILS` is the owner.
+3. Deploy the backend. Migration `0005_discovery_and_moderation` runs by itself at the start (`alembic upgrade head`). A server on an older version runs the missing migrations first, in order.
+4. Open `/health/ready`, then a listing you know: nothing about it has changed.
+5. Build and give out the new APK (same command as in section 15). `google-services.json` and the Android configuration do not change.
+6. Sign in with the owner's account, open Settings, then Moderation: the desk shows.
+
+`ITERRA_MODERATOR_EMAILS` is now for helpers. They read reports, dismiss them, warn, limit an account and remove a listing. Only the owner suspends, disables, gives an account back, answers appeals and reads the log. If the variable already held several addresses, all but the owner lose those powers.
+
+The APK already installed keeps working, with one limit: it cannot reserve a listing that has sizes or colors, because it does not say which one. It gets an error, and no stock changes. The new APK also works with the old server, without the new pages.
+
+Optional settings, both JSON: `ITERRA_RECOMMENDATION_WEIGHTS` and `ITERRA_SIMILARITY_WEIGHTS`. To compare settings on a copy of your data, run `python -m scripts.evaluate_recommendations` in `iterra_backend`.

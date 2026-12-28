@@ -17,6 +17,7 @@ from pathlib import Path
 from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
+from sqlalchemy.schema import CreateColumn
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import BACKEND_DIR, Settings, get_settings
@@ -165,22 +166,35 @@ def check_production_database(settings: Settings, url: URL) -> None:
         )
 
 
-def _add_owner_column(target: Engine) -> None:
-    """create_all() never alters a table that exists: add to a local SQLite
-    file of Sprint 1 the one column its `listings` table lacks."""
+# Indexes of older versions that no longer hold.
+_RETIRED_INDEXES = {"uq_reservations_one_active"}
+
+
+def _add_missing_columns(target: Engine) -> None:
+    """create_all() never alters a table that exists: gives the tables of an
+    older local SQLite file the columns and indexes added to the models since.
+    Every such column is nullable or has a default, so no row changes."""
     inspector = inspect(target)
-    if "listings" not in inspector.get_table_names():
-        return
-    if "owner_id" in {c["name"] for c in inspector.get_columns("listings")}:
-        return
+    existing = set(inspector.get_table_names())
     with target.begin() as conn:
-        conn.execute(
-            text(
-                "ALTER TABLE listings ADD COLUMN owner_id INTEGER "
-                "CONSTRAINT fk_listings_owner_id REFERENCES users (id)"
-            )
-        )
-        conn.execute(text("CREATE INDEX ix_listings_owner_id ON listings (owner_id)"))
+        for table in Base.metadata.sorted_tables:
+            if table.name not in existing:
+                continue
+            present = {c["name"] for c in inspector.get_columns(table.name)}
+            for column in table.columns:
+                if column.name in present:
+                    continue
+                ddl = f"ALTER TABLE {table.name} ADD COLUMN {CreateColumn(column).compile(dialect=target.dialect)}"
+                for key in column.foreign_keys:
+                    name = f"CONSTRAINT {key.constraint.name} " if key.constraint and key.constraint.name else ""
+                    ddl += f" {name}REFERENCES {key.column.table.name} ({key.column.name})"
+                conn.execute(text(ddl))
+            indexes = {i["name"] for i in inspector.get_indexes(table.name)}
+            for name in indexes & _RETIRED_INDEXES:
+                conn.execute(text(f"DROP INDEX {name}"))
+            for index in table.indexes:
+                if index.name not in indexes:
+                    index.create(conn)
 
 
 def init_db(bind: Engine | None = None) -> None:
@@ -189,9 +203,10 @@ def init_db(bind: Engine | None = None) -> None:
     import app.models  # noqa: F401  (registers the models)
 
     target = bind or engine
-    if is_sqlite(target.url):
-        _add_owner_column(target)
+    # First the missing tables: a new column may refer to one of them.
     Base.metadata.create_all(bind=target)
+    if is_sqlite(target.url):
+        _add_missing_columns(target)
 
 
 def get_db() -> Iterator[Session]:

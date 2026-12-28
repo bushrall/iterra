@@ -7,7 +7,6 @@ import '../../../core/icons/app_icons.dart';
 import '../../../core/l10n/app_language.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../data/models/listing.dart';
-import '../../../features/onboarding/presentation/controllers/session_controller.dart';
 import '../../../features/settings/presentation/controllers/app_settings_controller.dart';
 import '../../design/ed_theme.dart';
 import '../../design/ed_tokens.dart';
@@ -15,8 +14,8 @@ import '../../widgets/ed_buttons.dart';
 import '../../widgets/ed_layout.dart';
 import '../../widgets/ed_photo.dart';
 import '../../widgets/ed_text.dart';
+import 'ed_identity_screens.dart';
 import '../../../core/utils/showcase_listings.dart';
-import '../../../app/app_mode.dart';
 
 /// Welcome: the wordmark, a cluster of overlapping photographs, an
 /// oversized promise and the three ways in (email, Google, log in).
@@ -55,18 +54,7 @@ class EdWelcomeScreen extends StatelessWidget {
                 Text(s.welcomeBody, style: ed.t.body),
                 const SizedBox(height: EdSpace.xl),
                 EdButton(label: s.continueWithEmail, trailingIcon: AppIcons.arrow, expand: true, onPressed: () => context.push(Routes.register)),
-                if (!context.isLive) ...[
-                  const SizedBox(height: EdSpace.sm),
-                  EdButton(
-                    label: s.continueGoogle,
-                    style: EdButtonStyle.outline,
-                    expand: true,
-                    onPressed: () {
-                      context.read<SessionController>().signInWithProvider();
-                      context.go(Routes.languagePick);
-                    },
-                  ),
-                ],
+                if (showsGoogle(context)) ...[const SizedBox(height: EdSpace.sm), const EdGoogleButton()],
                 const SizedBox(height: EdSpace.xs),
                 Center(child: EdLabelButton(label: s.haveAccount, onTap: () => context.push(Routes.login))),
                 Text(s.termsShort, textAlign: TextAlign.center, style: ed.t.small.copyWith(color: ed.c.ink3, fontSize: 11)),

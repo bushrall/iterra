@@ -39,6 +39,6 @@
 - Rate limits are kept in memory: they start again when the server restarts, and count per instance.
 - Saved searches count new matches when the app is open. They send no push.
 - Sharing copies a text. There is no public web page for an item.
-- Drafts belong to the phone, not to the account.
-- Reports are stored for a moderator, but there is no moderation screen: they are read in the database.
+- The text of a draft follows the account; its photos stay on the phone that took them until it is published.
+- A listing published without sizes or colors cannot get them later.
 - The APK is signed with the debug key and is not ready for the Play Store. Android only.

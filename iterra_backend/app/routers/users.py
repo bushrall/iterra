@@ -2,20 +2,25 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
-from app.core.deps import CallerDep, DbDep, SettingsDep, UserServiceDep
-from app.schemas.deal import HandoverRead, ReservationRead, ReviewRead
+from app.core.deps import CallerDep, DbDep, SettingsDep, UserServiceDep, ViewerDep, get_owner_account
+from app.models.user import UserRecord
+from app.repositories.listing_repository import ListingRepository
+from app.routers.auth import IdentityDep
+from app.schemas.common import ErrorBody
+from app.schemas.deal import HandoverRead, ReservationRead, ReservationRequest, ReviewRead
 from app.schemas.listing import ListingPage, ListingRead
+from app.schemas.moderation import AppealCreate, AppealRead, NoticeRead
 from app.schemas.notification import DeviceRegistration, NotificationPage, NotificationsRead
-from app.schemas.social import ReportCreate, ReportRead
-from app.schemas.user import AccountDeletion, Me, ProfileUpdate, PublicProfile, PublicUser
+from app.schemas.social import ReportCreate, ReportRead, ReportSent
+from app.schemas.user import AccountDeletion, GoogleLink, Me, ProfileUpdate, PublicProfile, PublicUser
 from app.services.account_service import AccountService
+from app.services.appeal_service import AppealService
 from app.services.deal_service import DealService
 from app.services.listing_service import ListingService
 from app.services.notification_service import NotificationService
 from app.services.report_service import ReportService
-from app.repositories.listing_repository import ListingRepository
 
 me = APIRouter(prefix="/me", tags=["my account"])
 users_router = APIRouter(prefix="/users", tags=["profiles"])
@@ -33,8 +38,19 @@ def update_me(data: ProfileUpdate, caller: CallerDep, users: UserServiceDep) -> 
 
 
 @me.post("/delete", status_code=status.HTTP_204_NO_CONTENT, summary="Close my account (needs the password)")
-def delete_me(data: AccountDeletion, caller: CallerDep, db: DbDep, settings: SettingsDep) -> None:
-    AccountService(db, image_url_prefix=settings.cloudinary_url_prefix).close(caller.user, data.password)
+def delete_me(data: AccountDeletion, caller: CallerDep, db: DbDep, settings: SettingsDep, identity: IdentityDep) -> None:
+    identity.prove(caller.user, data.password, data.google_id_token)
+    AccountService(db, image_url_prefix=settings.cloudinary_url_prefix).close(caller.user)
+
+
+@me.put("/google", response_model=Me, summary="Link my Google account", responses={409: {"model": ErrorBody}})
+def link_google(data: GoogleLink, caller: CallerDep, identity: IdentityDep) -> Me:
+    return identity.google_link(caller.user, data.id_token)
+
+
+@me.delete("/google", response_model=Me, summary="Unlink my Google account", responses={409: {"model": ErrorBody}})
+def unlink_google(caller: CallerDep, identity: IdentityDep) -> Me:
+    return identity.google_unlink(caller.user)
 
 
 # ---- What I own ----
@@ -46,6 +62,15 @@ def my_listings(caller: CallerDep, db: DbDep) -> list[ListingRead]:
 @me.get("/reservations", response_model=list[ReservationRead], summary="My reservations as a buyer, newest first")
 def my_reservations(caller: CallerDep, db: DbDep) -> list[ReservationRead]:
     return DealService(db).reservations_of(caller.id)
+
+
+@me.get(
+    "/reservation-requests",
+    response_model=list[ReservationRequest],
+    summary="Reservations of my items as a seller: waiting for my answer first",
+)
+def reservation_requests(caller: CallerDep, db: DbDep) -> list[ReservationRequest]:
+    return DealService(db).requests_to(caller.id)
 
 
 @me.get("/handovers", response_model=list[HandoverRead], summary="My completed sales and purchases, newest first")
@@ -75,9 +100,9 @@ def my_blocks(caller: CallerDep, users: UserServiceDep) -> list[PublicUser]:
     return users.blocked(caller.user)
 
 
-@me.put("/blocks/{user_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Block somebody")
-def block(user_id: int, caller: CallerDep, users: UserServiceDep) -> None:
-    users.block(caller.user, user_id)
+@me.put("/blocks/{user_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Block somebody and end the deals between us")
+def block(user_id: int, caller: CallerDep, db: DbDep) -> None:
+    AccountService(db).block(caller.user, user_id)
 
 
 @me.delete("/blocks/{user_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Unblock somebody")
@@ -90,9 +115,35 @@ def my_reports(caller: CallerDep, db: DbDep) -> list[ReportRead]:
     return ReportService(db).of(caller.id)
 
 
-@me.post("/reports", response_model=ReportRead, status_code=status.HTTP_201_CREATED, summary="Report a listing, a person or a handover")
-def report(data: ReportCreate, caller: CallerDep, db: DbDep) -> ReportRead:
-    return ReportService(db).create(caller.id, data)
+@me.post("/reports", response_model=ReportSent, status_code=status.HTTP_201_CREATED, summary="Report a listing, a person or a handover")
+def report(data: ReportCreate, caller: CallerDep, db: DbDep, response: Response) -> ReportSent:
+    sent = ReportService(db).create(caller.id, data)
+    if sent.already_reported:
+        response.status_code = status.HTTP_200_OK
+    return sent
+
+
+# ---- Decisions about me ----
+@me.get("/moderation", response_model=list[NoticeRead], summary="Decisions about my account and my listings, newest first")
+def my_notices(caller: CallerDep, db: DbDep) -> list[NoticeRead]:
+    return AppealService(db).notices(caller.id)
+
+
+@me.post(
+    "/moderation/{action_id}/appeal",
+    response_model=AppealRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Ask for a decision to be looked at again",
+    responses={409: {"model": ErrorBody, "description": "already_appealed or appeal_too_late"}},
+)
+def appeal(
+    action_id: int,
+    data: AppealCreate,
+    caller: CallerDep,
+    db: DbDep,
+    owner: Annotated[UserRecord | None, Depends(get_owner_account)],
+) -> AppealRead:
+    return AppealService(db).appeal(caller.user, action_id, data.message, owner=owner)
 
 
 # ---- Notifications ----
@@ -118,18 +169,18 @@ def register_device(data: DeviceRegistration, caller: CallerDep, db: DbDep) -> N
 
 # ---- Public profiles ----
 @users_router.get("/{user_id}", response_model=PublicProfile, summary="A public profile")
-def read_profile(user_id: int, users: UserServiceDep) -> PublicProfile:
-    return users.profile(user_id)
+def read_profile(user_id: int, users: UserServiceDep, viewer: ViewerDep) -> PublicProfile:
+    return users.profile(user_id, viewer)
 
 
 @users_router.get("/{user_id}/listings", response_model=ListingPage, summary="What somebody sells and sold")
-def user_listings(user_id: int, users: UserServiceDep, db: DbDep) -> ListingPage:
-    users.profile(user_id)  # 404 for an unknown or closed account
+def user_listings(user_id: int, users: UserServiceDep, db: DbDep, viewer: ViewerDep) -> ListingPage:
+    users.profile(user_id, viewer)  # 404 for an unknown, closed, suspended or blocked account
     items = ListingService(ListingRepository(db)).of_owner(user_id, statuses=("active", "reserved", "sold"))
     return ListingPage(items=items, count=len(items), total=len(items))
 
 
 @users_router.get("/{user_id}/reviews", response_model=list[ReviewRead], summary="Verified reviews about somebody")
-def user_reviews(user_id: int, users: UserServiceDep, db: DbDep) -> list[ReviewRead]:
-    users.profile(user_id)
-    return DealService(db).reviews_about(user_id)
+def user_reviews(user_id: int, users: UserServiceDep, db: DbDep, viewer: ViewerDep) -> list[ReviewRead]:
+    users.profile(user_id, viewer)
+    return DealService(db).reviews_about(user_id, viewer)

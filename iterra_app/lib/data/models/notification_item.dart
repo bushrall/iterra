@@ -1,12 +1,12 @@
 import '../../core/icons/app_icons.dart';
 import '../../core/l10n/localized_text.dart';
 
-enum NotificationKind { offer, match, drop, reservation, handover }
+enum NotificationKind { offer, match, drop, reservation, handover, account }
 
 enum NotificationGroup { today, thisWeek, earlier }
 
 /// Where tapping a notification leads.
-enum NotificationTarget { conversation, results, product, reservation, review, profile }
+enum NotificationTarget { conversation, results, product, reservation, review, profile, reports, settings, decisions, appeals }
 
 class NotificationItem {
   const NotificationItem({

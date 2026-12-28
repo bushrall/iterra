@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Needed to reach the Iterra backend (GET/POST /listings). -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Android 13+: asked for only when somebody turns notifications on. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application
         android:label="Iterra"
         android:name="${applicationName}"
@@ -35,6 +37,11 @@
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="iterra_high_importance" />
+        <!-- Status bar icon of those notifications: Android needs a white
+             silhouette, which the launcher icon is not. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_notification" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

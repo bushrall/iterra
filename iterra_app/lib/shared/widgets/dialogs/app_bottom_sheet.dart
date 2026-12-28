@@ -71,8 +71,20 @@ Future<bool> showConfirmSheet(
   required String confirmLabel,
   required String cancelLabel,
   bool destructive = true,
-}) async {
-  final r = await showAppSheet<bool>(
+}) async =>
+    await showDecisionSheet(context, title: title, message: message, confirmLabel: confirmLabel, cancelLabel: cancelLabel, destructive: destructive) ??
+    false;
+
+/// The same sheet for two real choices: null when it was closed without one.
+Future<bool?> showDecisionSheet(
+  BuildContext context, {
+  required String title,
+  required String message,
+  required String confirmLabel,
+  required String cancelLabel,
+  bool destructive = true,
+}) =>
+    showAppSheet<bool>(
     context,
     builder: (context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       AccentText(title, style: context.text.title2),
@@ -93,8 +105,6 @@ Future<bool> showConfirmSheet(
       ]),
     ]),
   );
-  return r ?? false;
-}
 
 /// Centered confirmation dialog (used for account-level actions).
 Future<bool> showConfirmDialog(

@@ -9,7 +9,7 @@ enum ContactPolicy { anyone, verifiedOnly }
 enum PrivacyField { location, lastActive, soldArchive }
 
 /// Kinds of push notification the user can switch on or off.
-enum NotificationChannel { offers, reservations, handovers, savedSearches, priceDrops, messages, editorial }
+enum NotificationChannel { offers, requests, reservations, handovers, savedSearches, priceDrops, messages, account, editorial }
 
 /// App-wide preferences: language, theme, network simulation, notification
 /// permission and switches, privacy. Everything is kept in memory.
@@ -43,13 +43,16 @@ class AppSettingsController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The channels the backend sends notifications for.
+  /// The channels the backend sends notifications for, in the order of the
+  /// settings page. They are kept with the account.
   static const accountChannels = {
     NotificationChannel.messages,
     NotificationChannel.offers,
+    NotificationChannel.requests,
     NotificationChannel.reservations,
     NotificationChannel.handovers,
     NotificationChannel.priceDrops,
+    NotificationChannel.account,
   };
 
   AppLanguage _language;
@@ -72,6 +75,9 @@ class AppSettingsController extends ChangeNotifier {
   /// Which visual version is shown (original MVP or editorial redesign).
   AppDesign get design => _design;
   bool get isOnline => _online;
+
+  /// The simulated permission of the demo. The live app asks the phone, see
+  /// `PhoneNotifications`.
   bool get notificationsAllowed => _notificationsAllowed;
   bool get dataSaver => _dataSaver;
   bool get hideExactSpot => _hideExactSpot;

@@ -5,8 +5,10 @@ import 'package:provider/provider.dart';
 import '../../../app/routes/route_names.dart';
 import '../../../core/icons/app_icons.dart';
 import '../../../core/l10n/app_strings.dart';
+import '../../../core/utils/app_clock.dart';
 import '../../../core/utils/bidi_text.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../data/models/reservation.dart';
 import '../../../data/repositories/listing_repository.dart';
 import '../../../data/repositories/reference_repository.dart';
 import '../../../data/repositories/user_repository.dart';
@@ -17,14 +19,17 @@ import '../../../shared/widgets/feedback/app_toast.dart';
 import '../../../shared/widgets/feedback/not_found_view.dart';
 import '../../../shared/widgets/indicators/avatar.dart';
 import '../../../shared/widgets/indicators/progress.dart';
+import '../../../shared/widgets/indicators/status_label.dart';
 import '../../../shared/widgets/indicators/status_path.dart';
 import '../../../shared/widgets/layout/pressable.dart';
 import '../../design/ed_palette.dart';
 import '../../design/ed_theme.dart';
 import '../../design/ed_tokens.dart';
 import '../../widgets/ed_buttons.dart';
+import '../../widgets/ed_deals.dart';
 import '../../widgets/ed_page.dart';
 import '../../widgets/ed_photo.dart';
+import '../../widgets/ed_stock.dart';
 import '../../widgets/ed_text.dart';
 import '../../../app/app_mode.dart';
 
@@ -41,6 +46,7 @@ class EdReservationScreen extends StatelessWidget {
     final deals = context.watch<ConversationsController>();
     final r = deals.reservationFor(listingId);
     if (r == null) return NotFoundView(message: s.reservationNotFound);
+    final pending = r.status == ReservationStatus.pending;
     final l = context.watch<ListingRepository>().byId(listingId);
     final live = context.isLive;
     final price = r.price ?? l.price;
@@ -63,6 +69,13 @@ class EdReservationScreen extends StatelessWidget {
       context.go('${Routes.saved}?tab=res');
     }
 
+    Future<void> withdraw() async {
+      final ok = await showConfirmSheet(context,
+          title: s.withdrawRequestQ, message: s.withdrawRequestBody, confirmLabel: s.withdrawRequest, cancelLabel: s.keepIt);
+      if (!ok || !await deals.cancelReservation(listingId) || !context.mounted) return;
+      AppToast.show(context, s.requestWithdrawn, icon: AppIcons.close);
+    }
+
     return EdPage(
       trailing: [Padding(padding: const EdgeInsets.only(right: 6), child: Text(r.code, style: ed.t.index))],
       children: [
@@ -77,18 +90,48 @@ class EdReservationScreen extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 EdLabel(s.reservation, color: ed.c.ink3),
                 const SizedBox(height: 6),
-                ContentText(context.loc(l.title), style: ed.t.title),
+                ContentText(edUnitsOf(context, context.loc(l.title), r.quantity), style: ed.t.title),
                 const SizedBox(height: 10),
-                Text('${Formatters.amount(price)} ${s.currency}', style: ed.t.priceLarge),
+                FittedBox(fit: BoxFit.scaleDown, child: Text('${Formatters.amount(price)} ${s.currency}', style: ed.t.priceLarge)),
               ]),
             ),
           ]),
         ),
-        if (r.expired) ...[
-          const SizedBox(height: EdSpace.xl),
-          EdNotice(tone: EdTone.warning, icon: AppIcons.clock, title: live ? s.reservationEnded : s.expiredYesterday, body: live ? s.reservationEndedBody : s.expiredBody),
+        if (live) ...[
+          const SizedBox(height: EdSpace.lg),
+          Align(alignment: AlignmentDirectional.centerStart, child: StatusLabel(StatusKind.ofReservation(r.status))),
+        ],
+        if (pending) ...[
+          const SizedBox(height: EdSpace.lg),
+          EdNotice(
+            tone: EdTone.warning,
+            icon: AppIcons.clock,
+            title: edPlain(s.pendingApproval),
+            body: s.pendingApprovalBody(s.relativeDayTime(r.heldUntil, AppClock.now())),
+          ),
+          const SizedBox(height: EdSpace.lg),
+          EdSpecTable(rows: [
+            ...edVariantRows(context, r.variant),
+            if (l.isMultiple) (s.quantity, '${r.quantity}'),
+            if (r.requestedAt != null) (s.requestDate, '${Formatters.date(r.requestedAt!)} · ${Formatters.clock(r.requestedAt!)}'),
+            (s.answerUntil, s.relativeDayTime(r.heldUntil, AppClock.now())),
+            (s.seller, seller.name),
+          ]),
           EdActions(children: [
-            EdButton(label: s.askReserveAgain, expand: true, onPressed: () => context.push(Routes.conversation(deals.openThreadFor(l)))),
+            EdButton(label: s.openChat, icon: AppIcons.chat, expand: true, onPressed: () => context.push(Routes.conversation(r.conversationId))),
+            EdButton(label: s.withdrawRequest, style: EdButtonStyle.ghost, expand: true, onPressed: deals.isBusy(r.conversationId) ? null : withdraw),
+          ]),
+        ] else if (!r.status.isOpen) ...[
+          const SizedBox(height: EdSpace.lg),
+          EdNotice(
+            tone: r.status == ReservationStatus.completed ? EdTone.success : EdTone.warning,
+            icon: r.status == ReservationStatus.completed ? AppIcons.check : AppIcons.clock,
+            title: live ? reservationOutcome(s, r.status, selling: false) : s.expiredYesterday,
+            body: !live ? s.expiredBody : l.isActive ? s.reservationEndedBody : null,
+          ),
+          EdActions(children: [
+            if (!live || l.isActive)
+              EdButton(label: s.askReserveAgain, expand: true, onPressed: () => context.push(Routes.conversation(deals.openThreadFor(l)))),
             EdButton(label: s.backToSaved, style: EdButtonStyle.ghost, expand: true, onPressed: () => context.go(Routes.saved)),
           ]),
         ] else ...[
@@ -119,6 +162,8 @@ class EdReservationScreen extends StatelessWidget {
           ),
           EdSectionLabel(s.meeting, index: '01'),
           EdSpecTable(rows: [
+            ...edVariantRows(context, r.variant),
+            if (l.isMultiple) (s.quantity, '${r.quantity}'),
             (s.place, r.meetingAgreed ? place : s.notSetYet),
             (s.when, r.meetingAgreed && meeting != null ? s.dayDateTime(meeting.at) : s.notSetYet),
             (s.payment, s.cashInPerson),

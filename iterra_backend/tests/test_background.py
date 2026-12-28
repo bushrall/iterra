@@ -28,8 +28,10 @@ class FakeSender:
     def __init__(self) -> None:
         self.sent: list[tuple[str, str, str, dict]] = []
         self.results: list[PushResult] = []
+        self.tags: list[str] = []
 
-    def send(self, token, *, title, body, data):
+    def send(self, token, *, title, body, data, tag):
+        self.tags.append(tag)
         self.sent.append((token, title, body, data))
         return self.results.pop(0) if self.results else PushResult.SENT
 
@@ -201,7 +203,7 @@ def test_every_kind_has_a_text_in_the_three_languages():
 def test_reading_notifications(people):
     seller, buyer, _, chat = people
     buyer.ok("POST", f"/conversations/{chat}/offers", {"amount": 4000})
-    buyer.ok("POST", f"/conversations/{chat}/reservation")
+    buyer.reserve(chat)
     page = seller.ok("GET", "/me/notifications")
     assert page["unread_count"] == 2
     buyer.ok("POST", "/me/notifications/read", {"ids": [page["items"][0]["id"]]})  # not Bilal's
@@ -253,7 +255,7 @@ def test_a_service_account_is_accepted():
 # ---- Expiry without anybody looking ----
 def test_the_worker_releases_expired_reservations(people, server, worker, sessions, db_path):
     seller, buyer, item, chat = people
-    reservation = buyer.ok("POST", f"/conversations/{chat}/reservation")["conversation"]["reservations"][0]
+    reservation = buyer.reserve(chat)
     make_due(sessions.kw["bind"], "reservations", reservation["id"])
     worker.run_once()
     worker.run_once()

@@ -1,5 +1,7 @@
 import '../../core/l10n/localized_text.dart';
+import '../../core/utils/app_clock.dart';
 import 'reference_data.dart';
+import 'variant.dart';
 
 enum PhotoState { compressing, done }
 
@@ -86,13 +88,38 @@ class ListingDraft {
   String title = '';
   String description = '';
   String price = '';
+
+  /// Identical units for sale, as typed.
+  String quantity = '1';
+
+  /// Sizes and colors with their units; they replace [quantity]. Empty: one
+  /// kind only.
+  List<DraftVariant> variants = [];
+
+  /// Where the item is. Null: the wilaya of the seller's profile.
+  String? wilayaId;
+
+  /// Section and attributes of the category, by key (`CategoryCatalog`).
   final Map<String, String> fieldValues = {};
+
+  /// Only in drafts saved by an earlier version, see `SellFormConfig`.
   final Map<String, int> chipValues = {};
   ItemCondition condition = ItemCondition.veryGood;
   bool openToOffers = true;
   bool duplicateWarning = false;
   bool duplicateShown = false;
   String savedAt;
+
+  /// Most units of one listing (the limit of the backend).
+  static const maxQuantity = 999;
+  int get quantityValue => (int.tryParse(quantity) ?? 1).clamp(1, maxQuantity);
+
+  /// Every unit, whatever its size or color.
+  int get units => variants.isEmpty ? quantityValue : variants.fold(0, (n, v) => n + v.quantity);
+
+  /// Nothing was written or chosen yet.
+  bool get isEmpty =>
+      photos.isEmpty && title.trim().isEmpty && description.trim().isEmpty && price.isEmpty && fieldValues.isEmpty && variants.isEmpty;
 
   int get priceValue => int.tryParse(price) ?? 0;
 }
@@ -114,6 +141,10 @@ class SavedDraft {
     this.chipValues = const {},
     this.photos = const [],
     this.publishKey,
+    this.quantity = 1,
+    this.variants = const [],
+    this.wilayaId,
+    this.editedAt,
   });
 
   /// Snapshot of the form being edited.
@@ -133,6 +164,10 @@ class SavedDraft {
         chipValues: Map.unmodifiable(d.chipValues),
         photos: List.unmodifiable([for (final p in d.photos) ?p.toSaved()]),
         publishKey: publishKey,
+        quantity: d.quantityValue,
+        variants: List.unmodifiable(d.variants),
+        wilayaId: d.wilayaId,
+        editedAt: AppClock.now(),
       );
 
   final String id;
@@ -157,4 +192,17 @@ class SavedDraft {
   /// attempt and kept until the listing is published, so a retry can never
   /// create the listing twice.
   final String? publishKey;
+
+  /// Identical units for sale. Not used with [variants].
+  final int quantity;
+  final List<DraftVariant> variants;
+  final String? wilayaId;
+
+  /// When it was last changed; null in the demo.
+  final DateTime? editedAt;
+
+  /// Photos that are on the phone where the draft was started, not here.
+  int get photosElsewhere => photos.isEmpty && editedAt != null ? photoCount : 0;
+
+  int get units => variants.isEmpty ? quantity : variants.fold(0, (n, v) => n + v.quantity);
 }

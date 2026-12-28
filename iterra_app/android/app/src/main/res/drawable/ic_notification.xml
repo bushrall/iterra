@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- The "i" and "t" of the Iterra logo, in the logo's own coordinates
+         (iterra_final_light.svg), scaled and centred. -->
+    <group
+        android:scaleX="0.0553"
+        android:scaleY="0.0553"
+        android:translateX="3.534"
+        android:translateY="-0.158">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M30,119.6a35.6,35.6 0,1 0,71.2 0a35.6,35.6 0,1 0,-71.2 0z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M151.5,65.6a35.6,35.6 0,1 0,71.2 0a35.6,35.6 0,1 0,-71.2 0z" />
+        <path
+            android:pathData="M65.7,199.1L65.7,382.45M186.85,145.24L186.85,320.38A62.07,62.07 0,0 0,248.92 382.45M65.7,199.1L248.92,199.1"
+            android:strokeWidth="54.5"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

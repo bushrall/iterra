@@ -61,12 +61,19 @@ import '../../editorial/screens/product/ed_gallery_screen.dart';
 import '../../editorial/screens/product/ed_product_screen.dart';
 import '../../editorial/widgets/ed_navigation.dart';
 import '../../editorial/screens/discovery/ed_collection_screen.dart';
+import '../../editorial/screens/discovery/ed_picked_screen.dart';
+import '../../editorial/screens/discovery/ed_similar_screen.dart';
 import '../../editorial/screens/handover/ed_handover_screens.dart';
 import '../../editorial/screens/messages/ed_conversation_screen.dart';
+import '../../editorial/screens/moderation/ed_decisions_screen.dart';
+import '../../editorial/screens/moderation/ed_moderation_desk.dart';
+import '../../editorial/screens/moderation/ed_moderation_screens.dart';
 import '../../editorial/screens/onboarding/ed_auth_screens.dart';
+import '../../editorial/screens/onboarding/ed_identity_screens.dart';
 import '../../editorial/screens/onboarding/ed_onboarding_steps.dart';
 import '../../editorial/screens/profile/ed_account_screens.dart';
 import '../../editorial/screens/saved/ed_reservation_screen.dart';
+import '../../editorial/screens/saved/ed_requests_screen.dart';
 import '../../editorial/screens/sell/ed_publish_screens.dart';
 import '../../editorial/screens/settings/ed_settings_screens.dart';
 import '../../editorial/screens/system/ed_system_screens.dart';
@@ -75,6 +82,7 @@ import 'main_shell.dart';
 import 'route_names.dart';
 import '../../editorial/screens/profile/ed_edit_account_screens.dart';
 import '../../editorial/screens/product/ed_edit_listing_screen.dart';
+import '../../editorial/screens/product/ed_stock_screen.dart';
 
 /// The application's navigation map (go_router).
 ///
@@ -88,7 +96,7 @@ import '../../editorial/screens/product/ed_edit_listing_screen.dart';
 /// * Bottom sheets are not routes; they are opened with `showAppSheet`.
 abstract final class AppRouter {
   /// Pages that need no account.
-  static const _open = {Routes.welcome, Routes.register, Routes.login, Routes.terms, Routes.privacy};
+  static const _open = {Routes.welcome, Routes.register, Routes.login, '/forgot-password', Routes.linkGoogle, Routes.terms, Routes.privacy};
 
   /// With a [session] (the live app), everything else needs somebody signed
   /// in: signing out, or a session ended by the server, leads to Welcome.
@@ -101,9 +109,8 @@ abstract final class AppRouter {
             : (_, state) {
                 final path = state.uri.path;
                 if (!session.signedIn) return _open.contains(path) ? null : Routes.welcome;
-                // Accounts need no e-mail code, and the handover no camera.
+                // The handover needs no camera.
                 return switch (path) {
-                  Routes.verify => Routes.home,
                   Routes.handoverScan || Routes.handoverCameraDenied => Routes.handoverEnterCode,
                   Routes.handoverWaiting || Routes.states => Routes.home,
                   _ => null,
@@ -114,7 +121,16 @@ abstract final class AppRouter {
           GoRoute(path: Routes.welcome, builder: (_, _) => const Designed(legacy: WelcomeScreen(), editorial: EdWelcomeScreen())),
           GoRoute(path: Routes.languagePick, builder: (_, _) => const Designed(legacy: LanguagePickScreen(), editorial: EdLanguagePickScreen())),
           GoRoute(path: Routes.register, builder: (_, _) => const Designed(legacy: RegisterScreen(), editorial: EdRegisterScreen())),
-          GoRoute(path: Routes.verify, builder: (_, _) => const Designed(legacy: VerifyEmailScreen(), editorial: EdVerifyEmailScreen())),
+          GoRoute(
+            path: Routes.verify,
+            builder: (_, s) => session == null
+                ? const Designed(legacy: VerifyEmailScreen(), editorial: EdVerifyEmailScreen())
+                : EdConfirmEmailScreen(isNew: s.uri.queryParameters['new'] == '1'),
+          ),
+          if (session != null) ...[
+            GoRoute(path: '/forgot-password', builder: (_, s) => EdForgotPasswordScreen(email: s.uri.queryParameters['email'] ?? '')),
+            GoRoute(path: Routes.linkGoogle, builder: (_, _) => const EdLinkGoogleScreen()),
+          ],
           GoRoute(
             path: Routes.login,
             builder: (_, s) => Designed(
@@ -124,6 +140,8 @@ abstract final class AppRouter {
           ),
           GoRoute(path: Routes.preferences, builder: (_, _) => const Designed(legacy: PreferencesScreen(), editorial: EdPreferencesScreen())),
           GoRoute(path: Routes.notificationPermission, builder: (_, _) => const Designed(legacy: NotificationPermissionScreen(), editorial: EdNotificationPermissionScreen())),
+
+          GoRoute(path: Routes.picked, builder: (_, _) => const EdPickedScreen()),
 
           // ── dock tabs ──
           StatefulShellRoute.indexedStack(
@@ -195,6 +213,8 @@ abstract final class AppRouter {
             ),
             routes: [
               if (session != null) GoRoute(path: 'edit', builder: (_, s) => EdEditListingScreen(listingId: s.pathParameters['id']!)),
+              if (session != null) GoRoute(path: 'stock', builder: (_, s) => EdStockScreen(listingId: s.pathParameters['id']!)),
+              GoRoute(path: 'similar', builder: (_, s) => EdSimilarScreen(listingId: s.pathParameters['id']!)),
               GoRoute(
                 path: 'gallery',
                 builder: (_, s) => Designed(
@@ -240,6 +260,8 @@ abstract final class AppRouter {
             ),
           ),
 
+          GoRoute(path: Routes.reservationRequests, builder: (_, _) => const EdReservationRequestsScreen()),
+
           // ── verified handover ──
           GoRoute(path: Routes.handover, builder: (_, _) => const Designed(legacy: HandoverPrepScreen(), editorial: EdHandoverPrepScreen())),
           GoRoute(path: Routes.handoverShowCode, builder: (_, _) => const Designed(legacy: ShowCodeScreen(), editorial: EdShowCodeScreen())),
@@ -265,6 +287,21 @@ abstract final class AppRouter {
             GoRoute(path: Routes.editProfile, builder: (_, _) => const EdEditProfileScreen()),
             GoRoute(path: Routes.changePassword, builder: (_, _) => const EdChangePasswordScreen()),
             GoRoute(path: Routes.deleteAccount, builder: (_, _) => const EdDeleteAccountScreen()),
+            GoRoute(
+              path: Routes.moderation,
+              builder: (_, _) => const EdModerationDeskScreen(),
+              routes: [
+                GoRoute(path: 'reports', builder: (_, s) => EdModerationScreen(status: s.uri.queryParameters['status'])),
+                GoRoute(
+                  path: 'appeals',
+                  builder: (_, _) => const EdAppealsScreen(),
+                  routes: [GoRoute(path: ':id', builder: (_, s) => EdAppealScreen(appealId: int.tryParse(s.pathParameters['id']!) ?? 0))],
+                ),
+                GoRoute(path: 'log', builder: (_, _) => const EdModerationLogScreen()),
+                GoRoute(path: ':id', builder: (_, s) => EdModerationReportScreen(reportId: int.tryParse(s.pathParameters['id']!) ?? 0)),
+              ],
+            ),
+            GoRoute(path: Routes.decisions, builder: (_, _) => const EdDecisionsScreen()),
           ],
 
           // ── system states ──

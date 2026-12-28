@@ -23,7 +23,7 @@ from app.database import (
     init_db,
     should_auto_create_tables,
 )
-from app.routers import auth, conversations, listings, uploads, users
+from app.routers import admin, auth, conversations, discovery, listings, uploads, users
 from app.services.worker import Worker
 
 logger = logging.getLogger("iterra")
@@ -61,11 +61,13 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.include_router(listings.router)
+    app.include_router(discovery.router)
     app.include_router(uploads.router)
     app.include_router(auth.router)
     app.include_router(users.me)
     app.include_router(users.users_router)
     app.include_router(conversations.router)
+    app.include_router(admin.router)
 
     origins = get_settings().cors_origin_list
     if origins:

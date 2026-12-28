@@ -63,23 +63,28 @@ void main() {
     final item = await seller.sells('Blue bicycle');
     await desk.push(phone, '/product/srv$item');
     await desk.tap(phone, s.chat);
-    await desk.sees(phone, s.reserve24);
+    await desk.sees(phone, s.requestReservation);
     final deals = phone.read<ConversationsController>();
 
     final theirs = (await quick.api.openConversation(item)).conversation.id;
-    final held = await quick.api.reserve(theirs);
+    var held = await quick.api.reserve(theirs);
     await expectLater(quick.api.reserve(theirs), completes, reason: 'asking twice changes nothing');
+    final request = held.conversation.reservations.single.id;
+    await expectLater(quick.api.answerReservation(request, accept: true), refused('seller_only'));
+    held = await seller.api.answerReservation(request, accept: true);
 
     // The button may still be there on Bilal's phone: the server refuses.
-    if (phone.text(s.reserve24).hitTestable().evaluate().isNotEmpty) await desk.tap(phone, s.reserve24);
+    if (phone.text(s.requestReservation).hitTestable().evaluate().isNotEmpty) await desk.tap(phone, s.requestReservation);
     await desk.wait(800);
     expect(phone.containing('Held for you'), findsNothing);
     await desk.picture(phone, 'held_by_somebody_else');
 
     // Hana lets it go: now it is free for him.
     await quick.api.cancelReservation(held.conversation.reservations.single.id);
-    await desk.tap(phone, s.reserve24);
+    await desk.tap(phone, s.requestReservation);
     final mine = phone.location.split('/').last;
+    await desk.sees(phone, 'seller approval');
+    await seller.api.answerReservation((await seller.api.reservationRequests()).firstWhere((r) => r.status == 'pending').id, accept: true);
     await desk.until(phone, () => deals.hasReservation(mine), 'the reservation');
 
     // He does not come: after a day it is on sale again by itself.
@@ -102,12 +107,14 @@ void main() {
     final item = await seller.sells('Oak chair');
     await desk.push(phone, '/product/srv$item');
     await desk.tap(phone, s.chat);
-    await desk.tap(phone, s.reserve24);
+    await desk.tap(phone, s.requestReservation);
+    await desk.sees(phone, 'seller approval');
+    await seller.api.answerReservation((await seller.api.reservationRequests()).single.id, accept: true);
     final deals = phone.read<ConversationsController>();
     await desk.until(phone, () => deals.hasReservation(phone.location.split('/').last), 'the reservation');
     final hers = (await seller.api.conversations()).single;
     final reservation = hers.reservations.single.id;
-    final meeting = await seller.api.suggestMeeting(reservation, place: 'Town hall', at: DateTime.now().add(const Duration(days: 3)));
+    final meeting = await seller.api.suggestMeeting(reservation, place: 'Town hall', at: DateTime.now().add(const Duration(days: 6)));
     await desk.tap(phone, s.agree);
     expect(meeting.conversation.meetings, hasLength(1));
 
@@ -182,6 +189,7 @@ void main() {
     phone.gallery.willReturn([File('assets/images/products/belt-1.jpg').absolute.path]);
     await desk.open(phone, '/sell');
     await desk.tap(phone, 'Clothing');
+    await desk.tap(phone, 'Women’s wear');
     await desk.tap(phone, s.addPhoto);
     await desk.sees(phone, '1/8');
     await desk.write(phone, phone.field(s.title), 'Leather belt');

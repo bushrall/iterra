@@ -1,7 +1,12 @@
 import '../../core/l10n/localized_text.dart';
 import 'reference_data.dart';
+import 'stock.dart';
+import 'variant.dart';
 
 /// [removed]: taken down by its seller; only old conversations still show it.
+///
+/// [reserved]: every unit left is held. [sold]: sold out, until the seller adds
+/// stock.
 enum ListingStatus { active, reserved, sold, removed }
 
 /// A label/value line of the listing's specification table.
@@ -50,6 +55,8 @@ class Listing {
     this.publishedAt,
     this.imageUrls = const [],
     this.savedCount = 0,
+    this.stock,
+    this.variants = const [],
   });
 
   /// Stands in for an item that is not loaded, or no longer exists.
@@ -105,6 +112,21 @@ class Listing {
   /// How many people saved this item (from the backend).
   final int savedCount;
 
+  /// The units of the item. Null in the demo and with a backend that does not
+  /// count them: then it is a single item.
+  final ListingStock? stock;
+
+  /// Sizes and colors to choose from. Empty: there is one kind only.
+  final List<ListingVariant> variants;
+
+  bool get hasVariants => variants.isNotEmpty;
+
+  /// Several identical units: quantities are shown and asked for.
+  bool get isMultiple => stock?.isMultiple ?? false;
+
+  /// What a buyer can ask for now.
+  int get available => stock?.available ?? (isActive ? 1 : 0);
+
   bool get isActive => status == ListingStatus.active;
   bool get isSold => status == ListingStatus.sold;
   bool get isReserved => status == ListingStatus.reserved;
@@ -135,5 +157,7 @@ class Listing {
         publishedAt: publishedAt,
         imageUrls: imageUrls,
         savedCount: savedCount ?? this.savedCount,
+        stock: stock,
+        variants: variants,
       );
 }

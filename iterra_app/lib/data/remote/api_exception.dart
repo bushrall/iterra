@@ -60,6 +60,10 @@ class ApiException implements Exception {
   /// Further fields of the error body, such as `attempts_left`.
   final Map<String, Object?> extra;
 
+  /// The server read the request and said no: sending it again as it is
+  /// changes nothing. (401 is about the session, 404 may be an older server.)
+  bool get isRefusal => kind == ApiErrorKind.invalidRequest && statusCode != 401 && statusCode != 404 && statusCode != 429;
+
   @override
   String toString() => 'ApiException(${kind.name}${statusCode == null ? '' : ', $statusCode'}${code == null ? '' : ', $code'}): $message';
 }

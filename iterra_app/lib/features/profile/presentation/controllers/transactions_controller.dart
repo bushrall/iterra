@@ -18,10 +18,11 @@ class TransactionsController extends ChangeNotifier {
   List<TransactionRecord> get all => List.unmodifiable(_activity.transactions);
   int get count => _activity.transactions.length + olderRecords;
 
-  /// The most recent record about [listingId], if any.
-  TransactionRecord? latestFor(String listingId) {
+  /// The most recent record about [listingId], if any: with this person, when
+  /// several people bought units of it.
+  TransactionRecord? latestFor(String listingId, {String? withPerson}) {
     for (final t in _activity.transactions) {
-      if (t.listingId == listingId) return t;
+      if (t.listingId == listingId && (withPerson == null || t.counterpartId == withPerson)) return t;
     }
     return null;
   }

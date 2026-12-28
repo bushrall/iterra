@@ -4,10 +4,12 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import '../../../../core/l10n/app_language.dart';
 import '../../../../core/l10n/localized_text.dart';
 import '../../../../core/utils/app_clock.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../../data/models/conversation.dart';
+import '../../../../data/models/variant.dart';
 import '../../../../data/models/listing.dart';
 import '../../../../data/models/reservation.dart';
 import '../../../../data/photos/photo_issue.dart';
@@ -83,6 +85,10 @@ class LiveConversationsController extends ConversationsController {
   /// How often an open conversation asks for news.
   final Duration chatInterval;
 
+  /// Called when somebody became invisible to me, or visible again: a block
+  /// was made or lifted, by me or by them.
+  void Function()? onVisibilityChanged;
+
   static final _random = Random.secure();
 
   final Map<String, ConversationDto> _deals = {};
@@ -104,10 +110,21 @@ class LiveConversationsController extends ConversationsController {
 
   final Set<String> _loading = {};
   final Set<String> _refreshing = {};
+
+  /// Conversations whose first load failed.
+  final Set<String> _unread = {};
   final Set<String> _busy = {};
   final Map<String, int> _watchers = {};
   final Set<String> _blockedIds = {};
-  final Map<String, Reservation> _expired = {};
+
+  /// Revision up to which edited and deleted messages are known here.
+  final Map<String, int> _revisions = {};
+
+  /// The conversations of the last inbox the server sent.
+  final Set<String> _listed = {};
+  List<Reservation> _pending = const [];
+  List<Reservation> _past = const [];
+  List<Reservation> _requests = const [];
   Timer? _poll;
   bool _active = true;
   bool _inboxFailed = false;
@@ -145,18 +162,31 @@ class LiveConversationsController extends ConversationsController {
   @override
   bool isLoading(String id) => _loading.contains(_resolve(id));
   @override
+  bool loadFailed(String id) => _unread.contains(_resolve(id));
+  @override
+  Future<void> watchAgain(String id) => refresh(id);
+  @override
   bool isBusy(String id) => _busy.contains(_resolve(id));
   @override
   bool get inboxFailed => _inboxFailed && _conversations.conversations.isEmpty;
   @override
   bool get inboxLoading => _inboxLoading && _conversations.conversations.isEmpty;
 
-  /// Over: the item was sold (to me or to somebody else) or taken down.
+  /// Over: the item is sold out or taken down, or our handover is done and
+  /// nothing is left to buy.
   @override
   bool isClosed(String id) {
     final d = deal(id);
-    return d != null && (d.completedHandoverId != null || d.listing.status == ListingStatus.sold || d.listing.status == ListingStatus.removed);
+    return d != null &&
+        switch (d.listing.status) {
+          ListingStatus.sold || ListingStatus.removed => true,
+          ListingStatus.reserved => d.completedHandoverId != null,
+          ListingStatus.active => false,
+        };
   }
+
+  @override
+  bool isCompleted(String id) => deal(id)?.completedHandoverId != null;
 
   @override
   int stageOf(String id) => deal(id)?.completedHandoverId != null ? 3 : (meetingAgreed(id) ? 2 : (hasReservation(id) ? 1 : 0));
@@ -188,6 +218,8 @@ class LiveConversationsController extends ConversationsController {
   bool get freeMeetingPlaces => true;
   @override
   bool canCancelReservation(String id) => hasReservation(id);
+  @override
+  bool isRequested(String id) => deal(id)?.pendingReservation != null;
 
   @override
   DateTime? holdEndFor(String listingId) {
@@ -200,7 +232,7 @@ class LiveConversationsController extends ConversationsController {
   // ── loading ──
   /// Loads the inbox, my reservations and the people I blocked.
   Future<void> load() async {
-    await Future.wait([refreshInbox(), _loadReservations(), _loadBlocked()]);
+    await Future.wait([refreshInbox(), refreshReservations(), _loadBlocked()]);
   }
 
   @override
@@ -213,8 +245,16 @@ class LiveConversationsController extends ConversationsController {
       final all = await _api.conversations();
       if (generation != _generation) return;
       final ids = {for (final d in all) idOf(d.id)};
-      _conversations.conversations.removeWhere((c) => !ids.contains(c.id));
-      _deals.removeWhere((id, _) => !ids.contains(id));
+      // Only what the server listed before can have left: a conversation
+      // without a message is not in the inbox yet.
+      final gone = _conversations.conversations.where((c) => _listed.contains(c.id) && !ids.contains(c.id)).toList();
+      _listed
+        ..clear()
+        ..addAll(ids);
+      for (final c in gone) {
+        _forget(c.id);
+        unawaited(_checkPerson(c.userId));
+      }
       all.forEach(_apply);
       _inboxFailed = false;
     } on ApiException catch (e) {
@@ -226,34 +266,70 @@ class LiveConversationsController extends ConversationsController {
     }
   }
 
-  Future<void> _loadReservations() async {
-    if (_ids.myNumber == null) return;
+  /// A conversation left my inbox without me: I deleted it on another phone,
+  /// or one of us blocked the other. Then nothing of theirs is shown.
+  Future<void> _checkPerson(String userId) async {
+    final number = _ids.numberOf(userId);
+    if (number == null) return;
     final generation = _generation;
     try {
-      final all = await _api.myReservations();
-      if (generation != _generation) return;
-      _activity.reservations.clear();
-      _expired.clear();
-      for (final r in all) {
-        final listing = r.listing;
-        if (listing != null) _catalogue.put(listing);
-        final item = Reservation(
-          listingId: ListingDto.appId(r.listingId),
-          conversationId: idOf(r.conversationId),
-          heldUntil: r.expiresAt.toLocal(),
-          code: 'R-${r.id.toString().padLeft(4, '0')}',
-          meetingAgreed: r.meeting != null,
-          expired: r.status == 'expired',
-          price: r.price,
-          serverId: r.id,
-        );
-        if (r.status == 'active') _activity.reservations.add(item);
-        if (r.status == 'expired') _expired.putIfAbsent(item.listingId, () => item);
-      }
-      _notify();
+      await _api.user(number);
     } on ApiException catch (e) {
+      if (e.statusCode != 404 || generation != _generation) return;
+      _catalogue.hideSeller(userId);
+      onVisibilityChanged?.call();
+    }
+  }
+
+  @override
+  List<Reservation> get reservationRequests => _requests;
+  @override
+  List<Reservation> get pendingReservations => _pending;
+  @override
+  List<Reservation> get pastReservations => _past;
+
+  /// Whichever answer was asked for last wins: an older one says less.
+  int _reservationLoads = 0;
+
+  /// What I asked for as a buyer, and what buyers ask me for as a seller.
+  @override
+  Future<void> refreshReservations() async {
+    if (_ids.myNumber == null) return;
+    final generation = _generation;
+    final load = ++_reservationLoads;
+    try {
+      final (mine, requests) = await (_api.myReservations(), _api.reservationRequests()).wait;
+      if (generation != _generation || load != _reservationLoads) return;
+      final bought = [for (final r in mine) _reservation(r)];
+      _activity.reservations
+        ..clear()
+        ..addAll(bought.where((r) => r.status == ReservationStatus.confirmed));
+      _pending = [...bought.where((r) => r.status == ReservationStatus.pending)];
+      _past = [...bought.where((r) => !r.status.isOpen)];
+      _requests = [for (final r in requests) _reservation(r)];
+      _notify();
+    } on ParallelWaitError catch (e) {
       debugPrint('Iterra: reservations not refreshed ($e)');
     }
+  }
+
+  Reservation _reservation(ReservationDto r) {
+    if (r.listing case final listing?) _catalogue.put(listing);
+    return Reservation(
+      listingId: ListingDto.appId(r.listingId),
+      conversationId: idOf(r.conversationId),
+      heldUntil: r.expiresAt.toLocal(),
+      code: 'R-${r.id.toString().padLeft(4, '0')}',
+      meetingAgreed: r.meeting != null,
+      status: r.state,
+      price: r.price,
+      quantity: r.quantity,
+      variant: r.variant,
+      serverId: r.id,
+      buyerId: r.buyer == null ? null : _people.put(r.buyer!),
+      requestedAt: r.createdAt?.toLocal(),
+      closedByMe: r.cancelledById == _me,
+    );
   }
 
   Future<void> _loadBlocked() async {
@@ -283,8 +359,11 @@ class LiveConversationsController extends ConversationsController {
       _notify();
     }
     try {
-      final snapshot = await _api.conversation(number, afterId: cursor);
-      if (generation != _generation) return;
+      final snapshot = await _api.conversation(number, afterId: cursor, afterRevision: cursor == null ? null : _revisions[key]);
+      // Forgotten while the answer was on its way: it is only a part.
+      if (generation != _generation || _cursor[key] != cursor) return;
+      _revisions[key] = snapshot.conversation.revision;
+      _unread.remove(key);
       _cursor[key] = snapshot.messages.isEmpty ? cursor ?? 0 : snapshot.messages.last.id;
       if (cursor == null && !snapshot.hasOlder) _complete.add(key);
       _receive(snapshot);
@@ -292,8 +371,11 @@ class LiveConversationsController extends ConversationsController {
     } on ApiException catch (e) {
       if (generation != _generation) return;
       if (e.statusCode == 404) {
+        final person = _deals[key]?.other;
         _forget(key);
+        if (person != null) unawaited(_checkPerson(_ids.of(person.id)));
       } else {
+        if (cursor == null) _unread.add(key);
         debugPrint('Iterra: conversation not refreshed ($e)');
       }
     } finally {
@@ -321,9 +403,12 @@ class LiveConversationsController extends ConversationsController {
 
   void _forget(String key) {
     _conversations.conversations.removeWhere((c) => c.id == key);
+    _conversations.messages.remove(key);
     _deals.remove(key);
     _history.remove(key);
     _cursor.remove(key);
+    _revisions.remove(key);
+    _readUpTo.remove(key);
     _complete.remove(key);
   }
 
@@ -334,13 +419,20 @@ class LiveConversationsController extends ConversationsController {
       history[m.id] = m;
       if (m.senderId == _me && m.clientId != null) _outbox[key]?.removeWhere((o) => o.clientId == m.clientId);
     }
+    // Edited or deleted; what was not loaded comes in its new form anyway.
+    for (final m in snapshot.changed) {
+      if (history.containsKey(m.id)) history[m.id] = m;
+    }
     _apply(snapshot.conversation);
     _notify();
   }
 
   void _apply(ConversationDto dto) {
     final key = idOf(dto.id);
+    final before = _deals[key];
     _deals[key] = dto;
+    // The other person asked, answered or cancelled: the lists follow.
+    if (before != null && _standing(before) != _standing(dto)) unawaited(refreshReservations());
     _catalogue.put(dto.listing);
     final mapper = ConversationMapper(dto, _me);
     final c = Conversation(
@@ -353,6 +445,8 @@ class LiveConversationsController extends ConversationsController {
       // What is on the screen is read, even before the server knows.
       unread: _watchers.containsKey(key) && _active ? 0 : dto.unreadCount,
       state: mapper.state,
+      pinned: dto.pinned,
+      flagged: dto.flagged,
     );
     final all = _conversations.conversations;
     final at = all.indexWhere((x) => x.id == key);
@@ -360,6 +454,8 @@ class LiveConversationsController extends ConversationsController {
     all.sort((a, b) => (_deals[b.id]?.updatedAt ?? DateTime(0)).compareTo(_deals[a.id]?.updatedAt ?? DateTime(0)));
     _draw(key);
   }
+
+  static String _standing(ConversationDto d) => [for (final r in d.reservations) '${r.id}${r.status}'].join(',');
 
   void _draw(String key) {
     final dto = _deals[key];
@@ -479,7 +575,7 @@ class LiveConversationsController extends ConversationsController {
       _receive(snapshot);
       // The answer may start later than what is shown here.
       unawaited(refresh(id));
-      unawaited(_loadReservations());
+      unawaited(refreshReservations());
       return true;
     } on ApiException catch (e) {
       if (generation != _generation) return false;
@@ -555,6 +651,79 @@ class LiveConversationsController extends ConversationsController {
   }
 
   @override
+  void discardMessage(String id, String clientId) {
+    final key = _resolve(id);
+    _outbox[key]?.removeWhere((o) => o.clientId == clientId && o.failed);
+    _draw(key);
+    _notify();
+  }
+
+  @override
+  Future<bool> editMessage(String id, TextMessage message, String text) async {
+    final t = text.trim();
+    if (t.isEmpty || t == message.text.of(AppLanguage.en)) return t.isNotEmpty;
+    return _change(id, () => _api.editMessage(message.serverId!, t));
+  }
+
+  @override
+  Future<bool> deleteMessage(String id, int messageId, {required bool forEveryone}) async {
+    if (!await _change(id, () => _api.deleteMessage(messageId, forEveryone: forEveryone))) return false;
+    if (!forEveryone) {
+      final key = _resolve(id);
+      _history[key]?.remove(messageId);
+      _draw(key);
+      _notify();
+    }
+    return true;
+  }
+
+  Future<bool> _change(String id, Future<SnapshotDto> Function() action) async {
+    final generation = _generation;
+    final snapshot = await _failures.guard(action);
+    if (generation != _generation) return false;
+    // Refused: the message is usually too old, or gone by now.
+    if (snapshot == null) {
+      unawaited(refresh(id));
+      return false;
+    }
+    _receive(snapshot);
+    return true;
+  }
+
+  // ── my inbox ──
+  @override
+  Future<bool> setPinned(String id, bool pinned) => _organise(id, pinned: pinned);
+  @override
+  Future<bool> setFlagged(String id, bool flagged) => _organise(id, flagged: flagged);
+
+  Future<bool> _organise(String id, {bool? pinned, bool? flagged}) async {
+    final number = numberOf(_resolve(id));
+    if (number == null) return false;
+    final generation = _generation;
+    final dto = await _failures.guard(() => _api.organise(number, pinned: pinned, flagged: flagged));
+    if (dto == null || generation != _generation) return false;
+    _apply(dto);
+    _notify();
+    return true;
+  }
+
+  @override
+  Future<bool> deleteConversation(String id) async {
+    final key = _resolve(id);
+    final number = numberOf(key);
+    if (number == null) return false;
+    final generation = _generation;
+    final done = await _failures.guard(() async {
+      await _api.deleteConversation(number);
+      return true;
+    });
+    if (done == null || generation != _generation) return false;
+    _forget(key);
+    _notify();
+    return true;
+  }
+
+  @override
   Future<PhotoIssue?> pickAndSendPhoto(String id) async {
     final picker = _photoPicker;
     if (picker == null || _uploader == null) return PhotoIssue.pickFailed;
@@ -602,7 +771,23 @@ class LiveConversationsController extends ConversationsController {
 
   // ── reservation & meeting ──
   @override
-  Future<bool> requestReservation(String id) => _act(id, _api.reserve);
+  Future<bool> requestReservation(String id, {int quantity = 1, int? variantId}) =>
+      _act(id, (number) => _api.reserve(number, quantity: quantity, variantId: variantId));
+
+  @override
+  int quantityIn(String id) => (deal(id)?.activeReservation ?? deal(id)?.pendingReservation)?.quantity ?? 1;
+
+  @override
+  VariantChoice? variantIn(String id) => (deal(id)?.activeReservation ?? deal(id)?.pendingReservation)?.variant;
+
+  @override
+  Future<bool> answerReservation(String id, {required bool accept}) async {
+    final key = _resolve(id);
+    // The inbox may not be loaded when the list of requests already is.
+    final request = deal(id)?.pendingReservation?.id ??
+        _requests.where((r) => r.conversationId == key && r.status == ReservationStatus.pending).firstOrNull?.serverId;
+    return request != null && await _act(id, (_) => _api.answerReservation(request, accept: accept));
+  }
 
   @override
   Future<bool> suggestMeetingAt(String id, String place, DateTime at) async {
@@ -624,19 +809,22 @@ class LiveConversationsController extends ConversationsController {
     for (final r in _activity.reservations) {
       if (r.listingId == listingId) return r;
     }
-    return _expired[listingId];
+    for (final r in [..._pending, ..._past]) {
+      if (r.listingId == listingId) return r;
+    }
+    return null;
   }
 
   @override
   Future<bool> cancelReservationIn(String id) async {
-    final reservation = deal(id)?.activeReservation;
+    final reservation = deal(id)?.activeReservation ?? deal(id)?.pendingReservation;
     return reservation != null && await _act(id, (_) => _api.cancelReservation(reservation.id));
   }
 
   @override
   Future<bool> cancelReservation(String listingId) async {
     final r = reservationFor(listingId);
-    if (r == null || r.expired) return false;
+    if (r == null || !r.status.isOpen) return false;
     return _act(r.conversationId, (_) => _api.cancelReservation(r.serverId!));
   }
 
@@ -650,7 +838,7 @@ class LiveConversationsController extends ConversationsController {
     if (reservation == null) throw const ApiException(ApiErrorKind.invalidRequest, 'No active reservation', code: 'reservation_closed');
     _receive(await _api.confirmHandover(reservation.id, code));
     unawaited(refresh(id));
-    unawaited(_loadReservations());
+    unawaited(refreshReservations());
   }
 
   // ── blocking ──
@@ -673,7 +861,11 @@ class LiveConversationsController extends ConversationsController {
     if (done == null) return false;
     blocked ? _blockedIds.add(userId) : _blockedIds.remove(userId);
     _notify();
-    await refreshInbox();
+    if (blocked) _catalogue.hideSeller(userId);
+    onVisibilityChanged?.call();
+    // Their conversations are out of reach while either of us blocks the
+    // other, and the open deals with them have ended.
+    await Future.wait([refreshInbox(), refreshReservations()]);
     return true;
   }
 
@@ -689,9 +881,12 @@ class LiveConversationsController extends ConversationsController {
     _started.clear();
     _startedAs.clear();
     _blockedIds.clear();
-    _expired.clear();
+    _revisions.clear();
+    _listed.clear();
+    _pending = _past = _requests = const [];
     _readUpTo.clear();
     _busy.clear();
+    _unread.clear();
     _inboxFailed = false;
     _conversations.conversations.clear();
     _conversations.messages.clear();

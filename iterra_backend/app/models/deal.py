@@ -2,7 +2,8 @@
 
 The partial unique indexes are the last line of defence against two requests
 arriving together: whatever the code does, the database refuses a second
-active reservation of an item or a second pending offer in a conversation.
+active reservation or a second pending offer in a conversation. The stock of
+an item is protected by the lock on its listing (see StockService).
 """
 
 from datetime import datetime
@@ -18,10 +19,11 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.clock import utcnow
 from app.database import Base
+from app.models.variant import VariantRecord
 
 _PENDING = text("status = 'pending'")
 _ACTIVE = text("status = 'active'")
@@ -62,27 +64,46 @@ class ReservationRecord(Base):
     __tablename__ = "reservations"
     __table_args__ = (
         CheckConstraint("price > 0", name="ck_reservations_price_positive"),
+        CheckConstraint("quantity >= 1", name="ck_reservations_quantity"),
         Index(
-            "uq_reservations_one_active",
-            "listing_id",
+            "uq_reservations_active_per_conversation",
+            "conversation_id",
             unique=True,
             sqlite_where=_ACTIVE,
             postgresql_where=_ACTIVE,
+        ),
+        Index(
+            "uq_reservations_one_pending",
+            "conversation_id",
+            unique=True,
+            sqlite_where=_PENDING,
+            postgresql_where=_PENDING,
         ),
         Index("ix_reservations_status_expires_at", "status", "expires_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id"), nullable=False, index=True)
-    listing_id: Mapped[int] = mapped_column(ForeignKey("listings.id"), nullable=False)
+    listing_id: Mapped[int] = mapped_column(ForeignKey("listings.id"), nullable=False, index=True)
     buyer_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
-    price: Mapped[int] = mapped_column(Integer, nullable=False)  # agreed price, whole DZD
-    # active, completed, cancelled, expired
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    # The size and color asked for, when the listing offers a choice.
+    variant_id: Mapped[int | None] = mapped_column(
+        ForeignKey("listing_variants.id", name="fk_reservations_variant_id")
+    )
+    # Units asked for. They are held only while the reservation is active.
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    price: Mapped[int] = mapped_column(Integer, nullable=False)  # agreed price of all the units, whole DZD
+    # pending: asked, the seller has not answered. active: confirmed by the
+    # seller, the units are held. rejected, cancelled, expired, completed: over.
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    # Pending: the seller's time to answer. Active: the end of the hold.
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # When the seller answered.
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    variant: Mapped[VariantRecord | None] = relationship(viewonly=True, lazy="selectin")
 
 
 class MeetingRecord(Base):

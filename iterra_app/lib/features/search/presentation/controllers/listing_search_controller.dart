@@ -39,12 +39,16 @@ class ListingSearchController extends ChangeNotifier {
 
   Timer? _ask;
 
+  /// Told where a search ended up (for the recommendations).
+  void Function(SearchFilters filters)? onSearched;
+
   void _changed() {
     notifyListeners();
     // Moving a slider changes the filters many times in a row.
     _ask?.cancel();
     if (!_listings.canAskServer) return;
     _ask = Timer(const Duration(milliseconds: 350), () async {
+      onSearched?.call(_filters);
       try {
         await _listings.searchServer(_filters);
       } on ApiException catch (e) {
@@ -83,10 +87,11 @@ class ListingSearchController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// A fresh search for [query] (keeps sort order).
+  /// A fresh search for [query] (keeps the sort order, and the wilaya: it
+  /// says where the person can go, whatever they look for).
   void searchFor(String query) {
     final q = query.trim();
-    _filters = SearchFilters(query: q, sort: _filters.sort);
+    _filters = SearchFilters(query: q, wilayas: _filters.wilayas, sort: _filters.sort);
     _remember(q);
     _changed();
   }
@@ -112,16 +117,18 @@ class ListingSearchController extends ChangeNotifier {
   /// True when the current search is already saved.
   bool get currentIsSaved => _activity.savedSearches.any((s) => s.filters.sameSearchAs(_filters));
 
-  /// Browse one category (from chips, categories index, bento).
-  void browseCategory(String? categoryId) {
-    _filters = SearchFilters(categoryId: categoryId, sort: _filters.sort);
+  /// Browse one category, or one of its sections (from chips, categories index, bento).
+  void browseCategory(String? categoryId, {String? subcategoryId}) {
+    _filters = SearchFilters(categoryId: categoryId, subcategoryId: subcategoryId, wilayas: _filters.wilayas, sort: _filters.sort);
     _changed();
   }
 
   void setSort(SortOrder s) => setFilters(_filters.copyWith(sort: s));
 
-  void clearCategory() => setFilters(_filters.copyWith(clearCategory: true));
-  void clearPrice() => setFilters(_filters.copyWith(minPrice: 0, maxPrice: SearchFilters.maxPriceLimit));
+  void clearCategory() => setFilters(_filters.withCategory(null));
+  void clearPrice() => setFilters(_filters.copyWith(clearPrice: true));
+  void setSubcategory(String? id) => setFilters(_filters.withSubcategory(id));
+  void removeAttribute(String key, String value) => setFilters(_filters.withAttribute(key, {...?_filters.attributes[key]}..remove(value)));
   void removeCondition(ItemCondition c) => setFilters(_filters.copyWith(conditions: {..._filters.conditions}..remove(c)));
   void removeWilaya(String id) => setFilters(_filters.copyWith(wilayas: {..._filters.wilayas}..remove(id)));
 

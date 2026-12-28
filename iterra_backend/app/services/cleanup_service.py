@@ -5,14 +5,16 @@ import logging
 from collections.abc import Callable
 from datetime import timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.clock import utcnow
 from app.models.conversation import MessageRecord
+from app.models.email_code import EmailCodeRecord
 from app.models.listing import ListingRecord
 from app.models.notification import NotificationRecord
 from app.models.social import UploadRecord
+from app.models.taste import InterestRecord, SearchRecord
 from app.models.user import AuthSessionRecord, UserRecord
 from app.services.image_storage import ImageStorage, ImageStorageError
 
@@ -20,6 +22,9 @@ logger = logging.getLogger("iterra.cleanup")
 
 NOTIFICATION_AGE = timedelta(days=90)
 CHAT_PUSH_AGE = timedelta(days=7)
+INTEREST_AGE = timedelta(days=180)
+# Long enough for the limit on codes per hour.
+CODE_AGE = timedelta(days=1)
 PHOTOS_PER_RUN = 20
 
 
@@ -30,12 +35,20 @@ class CleanupService:
     def forget_old_rows(self) -> None:
         now = utcnow()
         self._db.execute(delete(AuthSessionRecord).where(AuthSessionRecord.expires_at <= now))
+        self._db.execute(delete(EmailCodeRecord).where(EmailCodeRecord.created_at < now - CODE_AGE))
         self._db.execute(
             delete(NotificationRecord).where(
                 NotificationRecord.kind == "message", NotificationRecord.created_at < now - CHAT_PUSH_AGE
             )
         )
         self._db.execute(delete(NotificationRecord).where(NotificationRecord.created_at < now - NOTIFICATION_AGE))
+        # Too old to say what somebody likes now.
+        self._db.execute(
+            delete(InterestRecord).where(
+                func.coalesce(InterestRecord.last_viewed_at, InterestRecord.last_shown_at) < now - INTEREST_AGE
+            )
+        )
+        self._db.execute(delete(SearchRecord).where(SearchRecord.created_at < now - INTEREST_AGE))
         self._db.commit()
 
     def delete_unused_photos(self, storage: Callable[[], ImageStorage], *, days: int) -> int:

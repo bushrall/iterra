@@ -20,6 +20,8 @@ class NotificationSettingsScreen extends StatelessWidget {
 
   static (String, String?) _label(AppStrings s, NotificationChannel ch) => switch (ch) {
         NotificationChannel.offers => (s.chOffers, s.chOffersSub),
+        NotificationChannel.requests => (s.chRequests, s.chRequestsSub),
+        NotificationChannel.account => (s.chAccount, s.chAccountSub),
         NotificationChannel.reservations => (s.chReservations, null),
         NotificationChannel.handovers => (s.chHandovers, null),
         NotificationChannel.savedSearches => (s.chSavedSearches, s.chSavedSearchesSub),
@@ -62,7 +64,7 @@ class NotificationSettingsScreen extends StatelessWidget {
                     ),
             ),
             const SizedBox(height: AppSpacing.sm),
-            for (final ch in NotificationChannel.values)
+            for (final ch in NotificationChannel.values.where((c) => c != NotificationChannel.requests && c != NotificationChannel.account))
               Builder(builder: (context) {
                 final (title, sub) = _label(s, ch);
                 return ListRow(

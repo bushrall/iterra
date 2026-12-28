@@ -31,7 +31,7 @@ class PushResult(Enum):
 
 
 class PushSender(Protocol):
-    def send(self, token: str, *, title: str, body: str, data: dict[str, str]) -> PushResult: ...
+    def send(self, token: str, *, title: str, body: str, data: dict[str, str], tag: str) -> PushResult: ...
 
 
 class PushNotConfigured(Exception):
@@ -50,12 +50,12 @@ class FcmPushSender:
             raise PushNotConfigured("The Firebase service account is incomplete.") from None
         self._http = AuthorizedHttp(credentials)
 
-    def send(self, token: str, *, title: str, body: str, data: dict[str, str]) -> PushResult:
+    def send(self, token: str, *, title: str, body: str, data: dict[str, str], tag: str) -> PushResult:
         message = {
             "token": token,
             "notification": {"title": title, "body": body},
             "data": data,
-            "android": {"priority": "HIGH", "ttl": "86400s", "notification": {"channel_id": ANDROID_CHANNEL}},
+            "android": {"priority": "HIGH", "ttl": "86400s", "notification": {"channel_id": ANDROID_CHANNEL, "tag": tag}},
         }
         try:
             response = self._http.request(

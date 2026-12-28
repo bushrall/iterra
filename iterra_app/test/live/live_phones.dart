@@ -28,7 +28,10 @@ import 'package:iterra/data/photos/photo_file_store.dart';
 import 'package:iterra/data/photos/photo_services.dart';
 import 'package:iterra/data/models/new_listing.dart';
 import 'package:iterra/data/models/reference_data.dart';
+import 'package:iterra/data/models/variant.dart';
+import 'package:iterra/data/reference/category_catalog.dart';
 import 'package:iterra/data/remote/auth_client.dart';
+import 'package:iterra/data/remote/google_accounts.dart';
 import 'package:iterra/data/remote/iterra_api.dart';
 import 'package:iterra/data/remote/listing_api_service.dart';
 import 'package:iterra/data/remote/transient_retry.dart';
@@ -59,8 +62,9 @@ class TestServer {
   final String url;
   final StringBuffer log;
 
-  static Future<TestServer> start() async {
-    final process = await Process.start(backendPython, ['-m', 'tests.app_test_server'], workingDirectory: '../iterra_backend');
+  /// [email]: new accounts have to confirm their address.
+  static Future<TestServer> start({bool email = false}) async {
+    final process = await Process.start(backendPython, ['-m', 'tests.app_test_server', if (email) '--email'], workingDirectory: '../iterra_backend');
     final log = StringBuffer();
     final ready = Completer<String>();
     process.stderr.transform(utf8.decoder).listen(log.write);
@@ -79,6 +83,20 @@ class TestServer {
 
   /// The next photo is stored, but the answer is lost on the way.
   Future<void> loseNextPhotoAnswer() => _post('/_test/photos/fail', {});
+
+  /// Confirms an address without the code.
+  Future<void> verify(String email) => _post('/_test/verify', {'email': email});
+
+  /// The newest six-digit code sent to [email].
+  Future<String> codeSentTo(String email) async {
+    for (var i = 0; i < 40; i++) {
+      final answer = await http.get(Uri.parse('$url/_test/emails'));
+      final mine = [for (final m in jsonDecode(answer.body) as List) if (m['to'] == email) m['text'] as String];
+      if (mine.isNotEmpty) return RegExp(r'\b\d{6}\b').firstMatch(mine.last)!.group(0)!;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    throw StateError('No e-mail to $email');
+  }
 
   Future<void> _post(String path, Object body) async {
     final answer = await http.post(Uri.parse('$url$path'), headers: {'content-type': 'application/json'}, body: jsonEncode(body));
@@ -121,6 +139,27 @@ class MemoryAccountStore implements AccountStore {
   Future<void> clear() async => saved = null;
 }
 
+/// Google's own sheet, answered by the test.
+class TestGoogle implements GoogleAccounts {
+  /// Null: the sheet is closed.
+  String? token;
+  int asked = 0;
+
+  /// What the server's stand-in for Google reads, see app_test_server.py.
+  void choose({required String sub, required String email, String name = 'From Google', bool authoritative = true}) =>
+      token = 'test:${jsonEncode({'sub': sub, 'email': email, 'name': name, 'authoritative': authoritative})}';
+
+  @override
+  Future<String?> idToken(String clientId) async {
+    asked++;
+    if (clientId != 'test-client.apps.googleusercontent.com') throw StateError('Another client: $clientId');
+    return token;
+  }
+
+  @override
+  Future<void> forget() async {}
+}
+
 class LivePhone {
   LivePhone(this.owner, this.server, {this.language = AppLanguage.en, this.dark = false})
       : _folder = Directory.systemTemp.createTempSync('iterra_phone_');
@@ -136,6 +175,7 @@ class LivePhone {
   late final database = AppDatabase(factory: databaseFactoryFfiNoIsolate, path: '${_folder.path}/iterra.db', seedDemoDrafts: false);
 
   final gallery = FakePhotoPicker();
+  final google = TestGoogle();
   late Connection connection;
   late LiveBackend backend;
   int _launch = 0;
@@ -154,6 +194,7 @@ class LivePhone {
       retry: const RetryPolicy(maxAttempts: 2, pauses: [Duration(milliseconds: 50)]),
       accounts: account,
       push: PushInbox(),
+      google: google,
       chatInterval: const Duration(milliseconds: 400),
       syncInterval: const Duration(milliseconds: 1500),
     );
@@ -209,7 +250,8 @@ class LivePhone {
       ].where((t) => t.isNotEmpty).join(' | ');
 
   /// Publishes an item without going through the pages.
-  Future<int> sells(String title, {int price = 4000}) => _publish(backend.listings, title, price);
+  Future<int> sells(String title, {int price = 4000, int quantity = 1, List<DraftVariant> variants = const [], String category = 'clothing', String section = 'women', String wilaya = 'oran'}) =>
+      _publish(backend.listings, title, price, quantity, variants, category, section, wilaya);
 
   void dispose() {
     try {
@@ -220,16 +262,19 @@ class LivePhone {
   }
 }
 
-Future<int> _publish(ListingApiService listings, String title, int price) async => (await listings.createListing(NewListing(
+Future<int> _publish(ListingApiService listings, String title, int price, int quantity, List<DraftVariant> variants, String category, String section, String wilaya) async => (await listings.createListing(NewListing(
       title: title,
       description: 'For the tests.',
       price: price,
-      categoryId: 'clothing',
+      categoryId: category,
       condition: ItemCondition.good,
-      wilayaId: 'oran',
+      wilayaId: wilaya,
+      attributes: CategoryCatalog.write(category, CategoryDetails(subcategoryId: section)),
+      variants: [for (final v in variants) (choice: CategoryCatalog.choice(category, v), quantity: v.quantity)],
       sellerId: 'me',
       openToOffers: true,
       photoCount: 1,
+      quantity: quantity,
     )))
         .id;
 
@@ -252,7 +297,8 @@ class Neighbour {
   }
 
   /// Publishes an item and returns its number.
-  Future<int> sells(String title, {int price = 4000}) => _publish(_listings, title, price);
+  Future<int> sells(String title, {int price = 4000, int quantity = 1, List<DraftVariant> variants = const [], String category = 'clothing', String section = 'women', String wilaya = 'oran'}) =>
+      _publish(_listings, title, price, quantity, variants, category, section, wilaya);
 
   void leave() => _client.close();
 }
@@ -371,6 +417,13 @@ class Desk {
     await _reveal(phone, what, name);
     await tester.tap(what.hitTestable().first);
     await wait(400);
+  }
+
+  /// Keeps a finger on [what].
+  Future<void> hold(LivePhone phone, Finder what, String name) async {
+    await _reveal(phone, what, name);
+    await tester.longPress(what.hitTestable().first);
+    await wait(500);
   }
 
   Future<void> tap(LivePhone phone, String text) => tapOn(phone, phone.text(text), '"$text"');
